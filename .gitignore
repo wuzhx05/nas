@@ -1,0 +1,174 @@
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE and Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment variables
+.env
+.env.local
+.env.production
+
+# Log files
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+
+# =============================================================================
+# RUST BACKEND
+# =============================================================================
+
+# Cargo build artifacts
+backend/target/
+backend/Cargo.lock
+
+# Rust-specific
+backend/**/*.rs.bk
+backend/*.pdb
+
+# Database files
+backend/*.db
+backend/*.sqlite
+backend/*.sqlite3
+
+# =============================================================================
+# FLUTTER FRONTEND
+# =============================================================================
+
+# Flutter/Dart specific
+frontend/.dart_tool/
+frontend/.flutter-plugins
+frontend/.flutter-plugins-dependencies
+frontend/.packages
+frontend/.pub-cache/
+frontend/.pub/
+frontend/build/
+frontend/flutter_*.png
+frontend/flutter_*.log
+frontend/pubspec.lock
+
+# Android specific
+frontend/android/.gradle/
+frontend/android/captures/
+frontend/android/gradlew
+frontend/android/gradlew.bat
+frontend/android/local.properties
+frontend/android/**/GeneratedPluginRegistrant.java
+frontend/android/key.properties
+frontend/android/**/*.keystore
+frontend/android/**/*.jks
+frontend/android/app/google-services.json
+
+# iOS specific (if you add iOS support later)
+frontend/ios/Flutter/Generated.xcconfig
+frontend/ios/Flutter/flutter_export_environment.sh
+frontend/ios/Runner/GeneratedPluginRegistrant.*
+frontend/ios/**/*.mode1v3
+frontend/ios/**/*.mode2v3
+frontend/ios/**/*.moved-aside
+frontend/ios/**/*.pbxuser
+frontend/ios/**/*.perspectivev3
+frontend/ios/**/*sync/
+frontend/ios/**/.sconsign.dblite
+frontend/ios/**/.tags*
+frontend/ios/**/.vagrant/
+frontend/ios/**/DerivedData/
+frontend/ios/**/Icon?
+frontend/ios/**/Pods/
+frontend/ios/**/.symlinks/
+frontend/ios/**/profile
+frontend/ios/**/xcuserdata
+frontend/ios/.generated/
+frontend/ios/Flutter/App.framework
+frontend/ios/Flutter/Flutter.framework
+frontend/ios/Flutter/Flutter.podspec
+frontend/ios/ServiceDefinitions.json
+frontend/ios/Runner/GoogleService-Info.plist
+
+# Windows specific
+frontend/windows/flutter/generated_plugin_registrant.cc
+frontend/windows/flutter/generated_plugin_registrant.h
+
+# Linux specific (if you add Linux support later)
+frontend/linux/flutter/generated_plugin_registrant.cc
+frontend/linux/flutter/generated_plugin_registrant.h
+
+# Web specific
+frontend/web/icons/Icon-192.png
+frontend/web/icons/Icon-512.png
+frontend/web/icons/Icon-maskable-192.png
+frontend/web/icons/Icon-maskable-512.png
+frontend/web/favicon.png
+
+# =============================================================================
+# DEMO/BACKUP FOLDERS
+# =============================================================================
+
+file-browser-demo/
+
+# =============================================================================
+# BUILD OUTPUTS
+# =============================================================================
+
+# Distribution files
+dist/
+release/
+*.exe
+*.msi
+*.dmg
+*.pkg
+*.deb
+*.rpm
+*.apk
+*.aab
+*.ipa
+
+# Coverage reports
+coverage/
+*.lcov
+
+# Documentation builds
+docs/_build/
+
+# =============================================================================
+# SYSTEM AND RUNTIME
+# =============================================================================
+
+# Process files
+*.pid
+*.seed
+*.pid.lock
+
+# Runtime data
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# Dependency directories
+node_modules/
+
+# Optional npm cache directory
+.npm
+
+# Optional REPL history
+.node_repl_history
+
+# Output of 'npm pack'
+*.tgz
+
+# Yarn Integrity file
+.yarn-integrity
