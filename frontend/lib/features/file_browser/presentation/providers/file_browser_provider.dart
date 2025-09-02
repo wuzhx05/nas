@@ -1,0 +1,202 @@
+import 'package:flutter/foundation.dart';
+import '../../../../core/error/exceptions.dart';
+import '../../domain/entities/browse_response_entity.dart';
+import '../../domain/entities/file_item_entity.dart';
+import '../../domain/usecases/browse_files_usecase.dart';
+import '../../domain/usecases/check_server_health_usecase.dart';
+
+/// 文件浏览器状态管理类
+/// 
+/// 使用Provider模式管理文件浏览器的状态
+/// 负责协调UI层和业务逻辑层的交互
+class FileBrowserProvider with ChangeNotifier {
+  /// 浏览文件用例
+  final BrowseFilesUseCase browseFilesUseCase;
+  
+  /// 检查服务器健康状态用例
+  final CheckServerHealthUseCase checkServerHealthUseCase;
+  
+  /// 当前文件列表
+  List<FileItemEntity> _items = [];
+  
+  /// 当前路径
+  String _currentPath = '';
+  
+  /// 父级路径
+  String? _parentPath;
+  
+  /// 是否正在加载
+  bool _isLoading = false;
+  
+  /// 错误信息
+  String? _error;
+  
+  /// 服务器连接状态
+  bool _isServerConnected = false;
+  
+  /// 创建文件浏览器状态管理类
+  FileBrowserProvider({
+    required this.browseFilesUseCase,
+    required this.checkServerHealthUseCase,
+  });
+  
+  // Getters
+  
+  /// 获取当前文件列表
+  List<FileItemEntity> get items => List.unmodifiable(_items);
+  
+  /// 获取当前路径
+  String get currentPath => _currentPath;
+  
+  /// 获取父级路径
+  String? get parentPath => _parentPath;
+  
+  /// 获取加载状态
+  bool get isLoading => _isLoading;
+  
+  /// 获取错误信息
+  String? get error => _error;
+  
+  /// 获取服务器连接状态
+  bool get isServerConnected => _isServerConnected;
+  
+  /// 获取路径段列表（用于面包屑导航）
+  List<String> get pathSegments {
+    if (_currentPath.isEmpty) return [];
+    return _currentPath.split('/').where((s) => s.isNotEmpty).toList();
+  }
+  
+  /// 获取当前目录中的目录数量
+  int get directoryCount => _items.where((item) => item.isDirectory).length;
+  
+  /// 获取当前目录中的文件数量
+  int get fileCount => _items.where((item) => !item.isDirectory).length;
+  
+  /// 判断是否在根目录
+  bool get isAtRoot => _currentPath.isEmpty;
+  
+  /// 判断是否可以返回上级目录
+  bool get canGoUp => _parentPath != null;
+  
+  // 公共方法
+  
+  /// 检查服务器连接状态
+  Future<void> checkServerConnection() async {
+    try {
+      _isServerConnected = await checkServerHealthUseCase.call();
+    } catch (e) {
+      _isServerConnected = false;
+    }
+    notifyListeners();
+  }
+  
+  /// 浏览指定目录
+  /// 
+  /// [path] 要浏览的路径，null表示根目录
+  Future<void> browseDirectory({String? path}) async {
+    await _performOperation(() async {
+      final response = await browseFilesUseCase.call(path: path);
+      _updateFromResponse(response);
+      _isServerConnected = true;
+    });
+  }
+  
+  /// 导航到指定目录
+  /// 
+  /// [path] 目录路径
+  Future<void> navigateToDirectory(String path) async {
+    await browseDirectory(path: path);
+  }
+  
+  /// 返回上级目录
+  Future<void> navigateUp() async {
+    if (_parentPath != null) {
+      await browseDirectory(path: _parentPath);
+    }
+  }
+  
+  /// 导航到根目录
+  Future<void> navigateToRoot() async {
+    await browseDirectory();
+  }
+  
+  /// 根据路径段导航
+  /// 
+  /// [pathSegments] 路径段列表
+  Future<void> navigateToPath(List<String> pathSegments) async {
+    final path = pathSegments.join('/');
+    await browseDirectory(path: path.isEmpty ? null : path);
+  }
+  
+  /// 刷新当前目录
+  Future<void> refresh() async {
+    await browseDirectory(path: _currentPath.isEmpty ? null : _currentPath);
+  }
+  
+  /// 清除错误信息
+  void clearError() {
+    _error = null;
+    notifyListeners();
+  }
+  
+  /// 重试上次失败的操作
+  Future<void> retry() async {
+    clearError();
+    await refresh();
+  }
+  
+  // 私有方法
+  
+  /// 执行操作的通用模板方法
+  /// 
+  /// 统一处理加载状态、错误处理等
+  Future<void> _performOperation(Future<void> Function() operation) async {
+    _setLoading(true);
+    _clearError();
+    
+    try {
+      await operation();
+    } catch (e) {
+      _handleError(e);
+      _isServerConnected = false;
+    } finally {
+      _setLoading(false);
+    }
+  }
+  
+  /// 从浏览响应更新状态
+  void _updateFromResponse(BrowseResponseEntity response) {
+    _items = response.items;
+    _currentPath = response.currentPath;
+    _parentPath = response.parentPath;
+  }
+  
+  /// 设置加载状态
+  void _setLoading(bool loading) {
+    if (_isLoading != loading) {
+      _isLoading = loading;
+      notifyListeners();
+    }
+  }
+  
+  /// 清除错误信息
+  void _clearError() {
+    if (_error != null) {
+      _error = null;
+      notifyListeners();
+    }
+  }
+  
+  /// 处理错误
+  void _handleError(dynamic error) {
+    _error = ExceptionHandler.getUserFriendlyMessage(error);
+    _items = [];
+    
+    // 记录详细错误信息用于调试
+    if (kDebugMode) {
+      print('FileBrowserProvider Error: $error');
+    }
+    
+    notifyListeners();
+  }
+}

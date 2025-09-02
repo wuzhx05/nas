@@ -1,0 +1,309 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../../../core/constants/app_constants.dart';
+import '../providers/file_browser_provider.dart';
+import '../widgets/breadcrumb_navigation.dart';
+import '../widgets/connection_status_indicator.dart';
+import '../widgets/error_display_widget.dart';
+import '../widgets/file_item_widget.dart';
+
+/// 文件浏览器主屏幕
+/// 
+/// 应用的主界面，展示文件列表和相关操作
+class FileBrowserScreen extends StatefulWidget {
+  /// 创建文件浏览器主屏幕
+  const FileBrowserScreen({super.key});
+  
+  @override
+  State<FileBrowserScreen> createState() => _FileBrowserScreenState();
+}
+
+class _FileBrowserScreenState extends State<FileBrowserScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // 在组件初始化完成后进行初始化操作
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initializeFileBrowser();
+    });
+  }
+  
+  /// 初始化文件浏览器
+  Future<void> _initializeFileBrowser() async {
+    final provider = context.read<FileBrowserProvider>();
+    
+    // 检查服务器连接状态
+    await provider.checkServerConnection();
+    
+    // 如果服务器已连接，开始浏览根目录
+    if (provider.isServerConnected) {
+      await provider.browseDirectory();
+    }
+  }
+  
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: _buildAppBar(),
+      body: Consumer<FileBrowserProvider>(
+        builder: (context, provider, child) {
+          // 如果服务器未连接，显示连接错误页面
+          if (!provider.isServerConnected) {
+            return _buildConnectionError(provider);
+          }
+          
+          // 如果正在加载，显示加载指示器
+          if (provider.isLoading) {
+            return _buildLoadingIndicator();
+          }
+          
+          // 如果有错误，显示错误页面
+          if (provider.error != null) {
+            return _buildErrorPage(provider);
+          }
+          
+          // 显示正常的文件列表
+          return _buildFileList(provider);
+        },
+      ),
+    );
+  }
+  
+  /// 构建应用栏
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      title: const Text(Strings.fileBrowser),
+      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+      foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+      actions: [
+        Consumer<FileBrowserProvider>(
+          builder: (context, provider, child) {
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 连接状态指示器
+                ConnectionStatusIndicator(
+                  isConnected: provider.isServerConnected,
+                ),
+                
+                const SizedBox(width: Numbers.smallPadding),
+                
+                // 刷新按钮
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  onPressed: provider.isLoading ? null : () => provider.refresh(),
+                  tooltip: Strings.refresh,
+                ),
+                
+                // 返回上级按钮
+                IconButton(
+                  icon: const Icon(Icons.arrow_upward),
+                  onPressed: provider.canGoUp && !provider.isLoading
+                      ? () => provider.navigateUp()
+                      : null,
+                  tooltip: Strings.goUp,
+                ),
+                
+                const SizedBox(width: Numbers.smallPadding),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+  
+  /// 构建连接错误页面
+  Widget _buildConnectionError(FileBrowserProvider provider) {
+    return ErrorDisplayWidget(
+      message: '${Strings.serverNotRunning}\n\nAPI URL: ${provider.browseFilesUseCase.repository.getCurrentApiUrl()}',
+      type: ErrorType.server,
+      onRetry: () => _initializeFileBrowser(),
+    );
+  }
+  
+  /// 构建加载指示器
+  Widget _buildLoadingIndicator() {
+    return const Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          CircularProgressIndicator(),
+          SizedBox(height: Numbers.defaultPadding),
+          Text(Strings.loading),
+        ],
+      ),
+    );
+  }
+  
+  /// 构建错误页面
+  Widget _buildErrorPage(FileBrowserProvider provider) {
+    return ErrorDisplayWidget(
+      message: provider.error!,
+      type: ErrorType.network,
+      onRetry: () => provider.retry(),
+      onDismiss: () => provider.clearError(),
+    );
+  }
+  
+  /// 构建文件列表
+  Widget _buildFileList(FileBrowserProvider provider) {
+    return Column(
+      children: [
+        // 面包屑导航
+        BreadcrumbNavigation(
+          pathSegments: provider.pathSegments,
+          onNavigate: (segments) => provider.navigateToPath(segments),
+        ),
+        
+        // 文件列表内容
+        Expanded(
+          child: provider.items.isEmpty
+              ? _buildEmptyState()
+              : _buildFileListView(provider),
+        ),
+      ],
+    );
+  }
+  
+  /// 构建空状态显示
+  Widget _buildEmptyState() {
+    final theme = Theme.of(context);
+    
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.folder_open,
+            size: Numbers.extraLargeIcon,
+            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+          ),
+          const SizedBox(height: Numbers.defaultPadding),
+          Text(
+            Strings.noFilesFound,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  /// 构建文件列表视图
+  Widget _buildFileListView(FileBrowserProvider provider) {
+    return ListView.builder(
+      padding: const EdgeInsets.all(Numbers.smallPadding),
+      itemCount: provider.items.length,
+      itemBuilder: (context, index) {
+        final item = provider.items[index];
+        
+        return FileItemWidget(
+          item: item,
+          onDoubleTap: item.isDirectory
+              ? () => provider.navigateToDirectory(item.path)
+              : null,
+          onTap: () {
+            // 这里可以添加单击事件处理
+            // 例如：选中文件、显示详细信息等
+          },
+          onLongPress: () {
+            // 这里可以添加长按事件处理
+            // 例如：显示上下文菜单、多选模式等
+            _showItemContextMenu(context, item);
+          },
+        );
+      },
+    );
+  }
+  
+  /// 显示文件项上下文菜单
+  void _showItemContextMenu(BuildContext context, dynamic item) {
+    showModalBottomSheet(
+      context: context,
+      builder: (context) {
+        return Container(
+          padding: const EdgeInsets.all(Numbers.defaultPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.info),
+                title: const Text('详细信息'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _showItemDetails(context, item);
+                },
+              ),
+              if (!item.isDirectory) ...[
+                ListTile(
+                  leading: const Icon(Icons.download),
+                  title: const Text('下载'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    // TODO: 实现下载功能
+                  },
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+  
+  /// 显示文件项详细信息
+  void _showItemDetails(BuildContext context, dynamic item) {
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: Text(item.name),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildDetailRow('路径', item.path),
+              _buildDetailRow('类型', item.isDirectory ? '目录' : '文件'),
+              if (!item.isDirectory && item.size != null)
+                _buildDetailRow('大小', item.displaySize),
+              if (item.modifiedTime != null)
+                _buildDetailRow('修改时间', item.modifiedTime.toString()),
+              if (item.mimeType != null)
+                _buildDetailRow('MIME类型', item.mimeType!),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text(Strings.close),
+            ),
+          ],
+        );
+      },
+    );
+  }
+  
+  /// 构建详细信息行
+  Widget _buildDetailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(
+              '$label:',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          Expanded(
+            child: Text(value),
+          ),
+        ],
+      ),
+    );
+  }
+}

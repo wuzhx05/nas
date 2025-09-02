@@ -1,0 +1,63 @@
+import 'package:provider/provider.dart';
+import 'package:provider/single_child_widget.dart';
+import '../../features/file_browser/data/datasources/file_browser_remote_datasource.dart';
+import '../../features/file_browser/data/repositories/file_browser_repository_impl.dart';
+import '../../features/file_browser/domain/repositories/file_browser_repository.dart';
+import '../../features/file_browser/domain/usecases/browse_files_usecase.dart';
+import '../../features/file_browser/domain/usecases/check_server_health_usecase.dart';
+import '../../features/file_browser/presentation/providers/file_browser_provider.dart';
+
+/// 依赖注入配置类
+/// 
+/// 配置应用程序的依赖关系，使用Provider模式进行依赖注入
+/// 遵循依赖倒置原则，确保各层之间的松耦合
+class DependencyInjection {
+  /// 私有构造函数
+  DependencyInjection._();
+  
+  /// 获取所有Provider
+  /// 
+  /// 返回应用程序需要的所有Provider列表
+  static List<SingleChildWidget> get providers {
+    return [
+      // 数据源
+      Provider<FileBrowserRemoteDataSource>(
+        create: (_) => FileBrowserRemoteDataSource(),
+      ),
+      
+      // 仓储
+      ProxyProvider<FileBrowserRemoteDataSource, FileBrowserRepository>(
+        update: (_, remoteDataSource, __) => FileBrowserRepositoryImpl(
+          remoteDataSource: remoteDataSource,
+        ),
+      ),
+      
+      // 用例
+      ProxyProvider<FileBrowserRepository, BrowseFilesUseCase>(
+        update: (_, repository, __) => BrowseFilesUseCase(repository),
+      ),
+      
+      ProxyProvider<FileBrowserRepository, CheckServerHealthUseCase>(
+        update: (_, repository, __) => CheckServerHealthUseCase(repository),
+      ),
+      
+      // 状态管理
+      ChangeNotifierProxyProvider2<BrowseFilesUseCase, CheckServerHealthUseCase, FileBrowserProvider>(
+        create: (_) => FileBrowserProvider(
+          browseFilesUseCase: BrowseFilesUseCase(FileBrowserRepositoryImpl(
+            remoteDataSource: FileBrowserRemoteDataSource(),
+          )),
+          checkServerHealthUseCase: CheckServerHealthUseCase(FileBrowserRepositoryImpl(
+            remoteDataSource: FileBrowserRemoteDataSource(),
+          )),
+        ),
+        update: (_, browseFilesUseCase, checkServerHealthUseCase, previous) {
+          return previous ?? FileBrowserProvider(
+            browseFilesUseCase: browseFilesUseCase,
+            checkServerHealthUseCase: checkServerHealthUseCase,
+          );
+        },
+      ),
+    ];
+  }
+}

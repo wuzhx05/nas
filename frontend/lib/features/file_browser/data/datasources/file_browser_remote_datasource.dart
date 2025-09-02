@@ -1,0 +1,59 @@
+import '../../../../config/app_config.dart';
+import '../../../../core/network/network_client.dart';
+import '../models/browse_response_model.dart';
+
+/// 文件浏览远程数据源
+/// 
+/// 负责与远程API进行通信，获取文件浏览相关数据
+class FileBrowserRemoteDataSource {
+  /// 网络客户端
+  final NetworkClient networkClient;
+  
+  /// 创建文件浏览远程数据源
+  FileBrowserRemoteDataSource({NetworkClient? networkClient})
+      : networkClient = networkClient ?? NetworkClient(
+          baseUrl: AppConfig.instance.baseUrl,
+          timeout: AppConfig.instance.apiTimeout,
+        );
+  
+  /// 浏览指定路径的文件和目录
+  /// 
+  /// [path] 要浏览的路径，null或空字符串表示根目录
+  /// 
+  /// 返回包含文件列表的浏览响应模型
+  Future<BrowseResponseModel> browseFiles({String? path}) async {
+    final queryParameters = <String, String>{};
+    
+    if (path != null && path.isNotEmpty) {
+      queryParameters['path'] = path;
+    }
+    
+    final response = await networkClient.get(
+      AppConfig.instance.apiEndpoints.browse,
+      queryParameters: queryParameters,
+    );
+    
+    return BrowseResponseModel.fromJson(response);
+  }
+  
+  /// 检查服务器健康状态
+  /// 
+  /// 返回服务器是否可用
+  Future<bool> checkServerHealth() async {
+    return await networkClient.checkHealth(
+      AppConfig.instance.apiEndpoints.health,
+    );
+  }
+  
+  /// 获取当前API基础URL
+  /// 
+  /// 主要用于调试和错误显示
+  String getCurrentApiUrl() {
+    return networkClient.baseUrl;
+  }
+  
+  /// 释放资源
+  void dispose() {
+    networkClient.dispose();
+  }
+}
