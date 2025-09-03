@@ -1,5 +1,4 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import '../core/constants/app_constants.dart';
 
 /// 应用程序配置类
 /// 
@@ -14,31 +13,36 @@ class AppConfig {
   
   /// 获取单例实例
   static AppConfig get instance => _instance;
-  
-  /// 默认API端口
-  static const int _defaultPort = 8080;
-  
+    
   /// 默认超时时间（秒）
   static const int _defaultTimeoutSeconds = 10;
   
   /// 健康检查超时时间（秒）
   static const int _healthCheckTimeoutSeconds = 5;
   
+  /// 自定义服务器地址和端口（可由SettingsProvider设置）
+  String? _customServerAddress;
+  int? _customServerPort;
+  
+  /// 设置自定义服务器配置
+  void setCustomServerConfig(String address, int port) {
+    _customServerAddress = address;
+    _customServerPort = port;
+  }
+  
+  /// 清除自定义服务器配置
+  void clearCustomServerConfig() {
+    _customServerAddress = null;
+    _customServerPort = null;
+  }
+  
   /// 获取基础API URL
-  /// 
-  /// 根据运行平台返回相应的API地址：
-  /// - Web平台：使用127.0.0.1
-  /// - Android模拟器：使用10.0.2.2访问宿主机
-  /// - 其他平台：使用127.0.0.1
   String get baseUrl {
-    if (kIsWeb) {
-      return 'http://127.0.0.1:$_defaultPort';
-    } else if (Platform.isAndroid) {
-      // Android模拟器使用10.0.2.2访问宿主机的localhost
-      // 真机测试时需要修改为电脑的实际IP地址
-      return 'http://10.0.2.2:$_defaultPort';
+    // 如果有自定义配置，优先使用
+    if (_customServerAddress != null && _customServerPort != null) {
+      return 'http://$_customServerAddress:$_customServerPort';
     } else {
-      return 'http://127.0.0.1:$_defaultPort';
+      return 'http://${DefaultUrls.hostAddress}:${DefaultUrls.apiPort}';
     }
   }
   

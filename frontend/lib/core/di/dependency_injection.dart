@@ -6,6 +6,7 @@ import '../../features/file_browser/domain/repositories/file_browser_repository.
 import '../../features/file_browser/domain/usecases/browse_files_usecase.dart';
 import '../../features/file_browser/domain/usecases/check_server_health_usecase.dart';
 import '../../features/file_browser/presentation/providers/file_browser_provider.dart';
+import '../../features/settings/presentation/providers/settings_provider.dart';
 
 /// 依赖注入配置类
 /// 
@@ -42,6 +43,10 @@ class DependencyInjection {
       ),
       
       // 状态管理
+      ChangeNotifierProvider<SettingsProvider>(
+        create: (_) => SettingsProvider()..initialize(),
+      ),
+      
       ChangeNotifierProxyProvider2<BrowseFilesUseCase, CheckServerHealthUseCase, FileBrowserProvider>(
         create: (_) => FileBrowserProvider(
           browseFilesUseCase: BrowseFilesUseCase(FileBrowserRepositoryImpl(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../settings/presentation/screens/settings_screen.dart';
 import '../providers/file_browser_provider.dart';
 import '../widgets/breadcrumb_navigation.dart';
 import '../widgets/connection_status_indicator.dart';
@@ -38,6 +39,20 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
     // 如果服务器已连接，开始浏览根目录
     if (provider.isServerConnected) {
       await provider.browseDirectory();
+    }
+  }
+  
+  /// 导航到设置页面
+  Future<void> _navigateToSettings() async {
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => const SettingsScreen(),
+      ),
+    );
+    
+    // 如果设置被修改了，重新初始化文件浏览器
+    if (result == true && mounted) {
+      await _initializeFileBrowser();
     }
   }
   
@@ -105,6 +120,15 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                 ),
                 
                 const SizedBox(width: Numbers.smallPadding),
+
+                // 设置按钮
+                IconButton(
+                  icon: const Icon(Icons.settings),
+                  onPressed: () => _navigateToSettings(),
+                  tooltip: Strings.settings,
+                ), 
+                
+                const SizedBox(width: Numbers.smallPadding),
               ],
             );
           },
@@ -151,9 +175,12 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
     return Column(
       children: [
         // 面包屑导航
-        BreadcrumbNavigation(
-          pathSegments: provider.pathSegments,
-          onNavigate: (segments) => provider.navigateToPath(segments),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: BreadcrumbNavigation(
+            pathSegments: provider.pathSegments,
+            onNavigate: (segments) => provider.navigateToPath(segments),
+          ),
         ),
         
         // 文件列表内容

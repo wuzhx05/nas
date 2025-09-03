@@ -167,7 +167,14 @@ cd frontend
 flutter run -d android
 ```
 
+或根据可用设备：
+
+```
+flutter run -d emulator-5554
+```
+
 **生产构建（APK）**
+
 ```powershell
 cd frontend
 flutter build apk

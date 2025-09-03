@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart';
+import 'dart:io';
+
 /// 应用程序常量定义
 /// 
 /// 包含应用程序中使用的所有常量值，如字符串、数值、颜色等。
@@ -46,6 +49,32 @@ class Strings {
   static const String loadingFilesError = '加载文件时出错';
   static const String retryConnection = '重试连接';
   static const String dismiss = '忽略';
+  
+  // 设置页面相关
+  static const String settings = '设置';
+  static const String save = '保存';
+  static const String serverConfiguration = '服务器配置';
+  static const String serverAddress = '服务器地址';
+  static const String serverAddressHint = '例如: 192.168.1.100';
+  static const String serverAddressHelper = '输入NAS服务器的IP地址或域名';
+  static const String serverPort = '端口号';
+  static const String serverPortHint = '例如: 8080';
+  static const String serverPortHelper = '输入服务器端口号 (1-65535)';
+  static const String connectionTest = '连接测试';
+  static const String currentConfiguration = '当前配置';
+  static const String serverUrl = '服务器地址';
+  static const String testConnection = '测试连接';
+  static const String resetToDefaults = '重置为默认值';
+  static const String settingsSaved = '设置已保存';
+  static const String settingsSaveFailed = '保存设置失败';
+  static const String pleaseFixErrors = '请先修正输入错误';
+  static const String testingConnection = '正在测试连接...';
+  static const String connectionTestResult = '连接测试结果';
+  static const String connectionSuccessful = '连接成功!';
+  static const String connectionFailed = '连接失败';
+  static const String resetConfirmation = '确定要重置所有设置为默认值吗？';
+  static const String reset = '重置';
+  static const String settingsReset = '设置已重置为默认值';
   
   // 文件大小单位
   static const String bytes = 'B';
@@ -115,4 +144,28 @@ class FileTypes {
   static const List<String> documentExtensions = [
     '.pdf', '.doc', '.docx', '.txt', '.rtf', '.odt'
   ];
+}
+
+// 默认 Url 端口
+class DefaultUrls {
+  const DefaultUrls._();
+
+  static const String _pcAddress = '127.0.0.1';
+  static const String _androidEmulatorAddress = '10.0.2.2';
+  static const int apiPort = 8080;
+
+  /// 根据运行平台返回相应的API地址：
+  /// - 优先使用自定义配置
+  /// - Web平台：使用127.0.0.1
+  /// - Android模拟器：使用10.0.2.2访问宿主机
+  /// - 其他平台：使用127.0.0.1
+  static String get hostAddress {
+    if (kIsWeb) {
+      return _pcAddress;
+    } else if (Platform.isAndroid) {
+      return _androidEmulatorAddress;
+    } else {
+      return _pcAddress;
+    }
+  }
 }
