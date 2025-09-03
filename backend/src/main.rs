@@ -1,5 +1,6 @@
 use actix_cors::Cors;
-use actix_web::{web, App, HttpServer, Result, HttpResponse, middleware::Logger};
+use actix_web::{web, App, HttpServer, Result, HttpResponse, middleware::Logger, http::header};
+use actix_files::NamedFile;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::fs;
@@ -17,6 +18,60 @@ pub struct FileItem {
     pub size: Option<u64>,
     pub modified_time: Option<String>,
     pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DownloadRequest {
+    pub path: String,
+}
+
+async fn download_file(
+    query: web::Query<DownloadRequest>,
+    data: web::Data<AppState>,
+) -> Result<NamedFile> {
+    println!("Download request: {:?}", query);
+    let requested_path = &query.path;
+    
+    // 如果请求路径为空，返回错误
+    if requested_path.is_empty() {
+        return Err(actix_web::error::ErrorBadRequest("File path is required"));
+    }
+
+    let full_path = data.root_path.join(requested_path);
+
+    // 安全检查：确保路径在根目录内
+    if !full_path.starts_with(&data.root_path) {
+        return Err(actix_web::error::ErrorBadRequest("Invalid path"));
+    }
+
+    // 检查文件是否存在
+    if !full_path.exists() {
+        return Err(actix_web::error::ErrorNotFound("File not found"));
+    }
+
+    // 检查是否为文件（而不是目录）
+    if !full_path.is_file() {
+        return Err(actix_web::error::ErrorBadRequest("Path is not a file"));
+    }
+
+    // 获取文件名用于下载
+    let file_name = full_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
+
+    // 创建NamedFile并设置为下载附件
+    let named_file = NamedFile::open(&full_path)
+        .map_err(|e| {
+            eprintln!("Error opening file {}: {}", full_path.display(), e);
+            actix_web::error::ErrorInternalServerError("Failed to open file")
+        })?
+        .set_content_disposition(header::ContentDisposition {
+            disposition: header::DispositionType::Attachment,
+            parameters: vec![header::DispositionParam::Filename(file_name.to_string())],
+        });
+
+    Ok(named_file)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -192,6 +247,7 @@ async fn main() -> std::io::Result<()> {
             )
             .route("/health", web::get().to(health_check))
             .route("/api/browse", web::get().to(browse_files))
+            .route("/api/download", web::get().to(download_file))
     })
     .bind("127.0.0.1:8080")?
     .run()
