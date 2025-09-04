@@ -1,6 +1,6 @@
-use rusqlite::{Connection, Result as SqliteResult};
-use r2d2_sqlite::SqliteConnectionManager;
 use r2d2::Pool;
+use r2d2_sqlite::SqliteConnectionManager;
+use rusqlite::{Result as SqliteResult};
 use std::path::Path;
 
 pub type DbPool = Pool<SqliteConnectionManager>;
@@ -15,7 +15,7 @@ impl Database {
         let pool = Pool::new(manager).map_err(|e| {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
-                Some(format!("Failed to create connection pool: {}", e))
+                Some(format!("Failed to create connection pool: {}", e)),
             )
         })?;
 
@@ -23,7 +23,7 @@ impl Database {
         let conn = pool.get().map_err(|e| {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
-                Some(format!("Failed to get connection from pool: {}", e))
+                Some(format!("Failed to get connection from pool: {}", e)),
             )
         })?;
 
@@ -62,10 +62,10 @@ impl Database {
         let conn = self.pool.get().map_err(|e| {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                Some(format!("Failed to get connection: {}", e))
+                Some(format!("Failed to get connection: {}", e)),
             )
         })?;
-        
+
         conn.execute(
             "INSERT INTO access_logs (path, action) VALUES (?1, ?2)",
             [path, action],
@@ -78,10 +78,10 @@ impl Database {
         let conn = self.pool.get().map_err(|e| {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                Some(format!("Failed to get connection: {}", e))
+                Some(format!("Failed to get connection: {}", e)),
             )
         })?;
-        
+
         conn.execute(
             "INSERT OR REPLACE INTO file_hashes (file_path, file_hash, file_size) 
              VALUES (?1, ?2, ?3)",
@@ -94,17 +94,14 @@ impl Database {
         let conn = self.pool.get().map_err(|e| {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                Some(format!("Failed to get connection: {}", e))
+                Some(format!("Failed to get connection: {}", e)),
             )
         })?;
-        
-        let mut stmt = conn.prepare(
-            "SELECT file_path FROM file_hashes WHERE file_hash = ?1 LIMIT 1"
-        )?;
-        
-        let mut rows = stmt.query_map([hash], |row| {
-            Ok(row.get::<_, String>(0)?)
-        })?;
+
+        let mut stmt =
+            conn.prepare("SELECT file_path FROM file_hashes WHERE file_hash = ?1 LIMIT 1")?;
+
+        let mut rows = stmt.query_map([hash], |row| Ok(row.get::<_, String>(0)?))?;
 
         if let Some(row) = rows.next() {
             Ok(Some(row?))
