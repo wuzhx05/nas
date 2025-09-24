@@ -65,16 +65,26 @@ class Strings {
   static const String serverUrl = '服务器地址';
   static const String testConnection = '测试连接';
   static const String resetToDefaults = '重置为默认值';
+  static const String resetConfirmation = '确定要将所有设置重置为默认值吗？';
+  static const String settingsReset = '设置已重置为默认值';
   static const String settingsSaved = '设置已保存';
   static const String settingsSaveFailed = '保存设置失败';
   static const String pleaseFixErrors = '请先修正输入错误';
+  
+  // 下载相关
+  static const String downloadPath = '下载路径';
+  static const String downloadPathHint = '例如: /storage/emulated/0/Download';
+  static const String downloadPathHelper = '留空使用系统默认下载路径';
+  static const String download = '下载';
+  static const String downloading = '下载中...';
+  static const String downloadSuccess = '下载成功';
+  static const String downloadFailed = '下载失败';
+  static const String selectDownloadPath = '选择下载路径';
   static const String testingConnection = '正在测试连接...';
   static const String connectionTestResult = '连接测试结果';
   static const String connectionSuccessful = '连接成功!';
   static const String connectionFailed = '连接失败';
-  static const String resetConfirmation = '确定要重置所有设置为默认值吗？';
   static const String reset = '重置';
-  static const String settingsReset = '设置已重置为默认值';
   
   // 文件大小单位
   static const String bytes = 'B';

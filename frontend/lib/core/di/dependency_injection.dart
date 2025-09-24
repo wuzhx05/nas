@@ -1,11 +1,16 @@
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
+import 'package:http/http.dart' as http;
 import '../../features/file_browser/data/datasources/file_browser_remote_datasource.dart';
 import '../../features/file_browser/data/repositories/file_browser_repository_impl.dart';
+import '../../features/file_browser/data/repositories/download_repository_impl.dart';
 import '../../features/file_browser/domain/repositories/file_browser_repository.dart';
+import '../../features/file_browser/domain/repositories/download_repository.dart';
 import '../../features/file_browser/domain/usecases/browse_files_usecase.dart';
 import '../../features/file_browser/domain/usecases/check_server_health_usecase.dart';
+import '../../features/file_browser/domain/usecases/download_file_usecase.dart';
 import '../../features/file_browser/presentation/providers/file_browser_provider.dart';
+import '../../features/file_browser/presentation/providers/download_provider.dart';
 import '../../features/settings/presentation/providers/settings_provider.dart';
 
 /// 依赖注入配置类
@@ -26,10 +31,21 @@ class DependencyInjection {
         create: (_) => FileBrowserRemoteDataSource(),
       ),
       
+      // HTTP客户端
+      Provider<http.Client>(
+        create: (_) => http.Client(),
+      ),
+      
       // 仓储
       ProxyProvider<FileBrowserRemoteDataSource, FileBrowserRepository>(
         update: (_, remoteDataSource, __) => FileBrowserRepositoryImpl(
           remoteDataSource: remoteDataSource,
+        ),
+      ),
+      
+      ProxyProvider<http.Client, DownloadRepository>(
+        update: (_, httpClient, __) => DownloadRepositoryImpl(
+          httpClient: httpClient,
         ),
       ),
       
@@ -42,9 +58,29 @@ class DependencyInjection {
         update: (_, repository, __) => CheckServerHealthUseCase(repository),
       ),
       
+      ProxyProvider<DownloadRepository, DownloadFileUseCase>(
+        update: (_, repository, __) => DownloadFileUseCase(repository: repository),
+      ),
+      
       // 状态管理
       ChangeNotifierProvider<SettingsProvider>(
-        create: (_) => SettingsProvider()..initialize(),
+        create: (_) {
+          final provider = SettingsProvider();
+          // 异步初始化，不阻塞UI
+          provider.initialize();
+          return provider;
+        },
+      ),
+      
+      ChangeNotifierProxyProvider<DownloadFileUseCase, DownloadProvider>(
+        create: (_) => DownloadProvider(
+          downloadFileUseCase: DownloadFileUseCase(
+            repository: DownloadRepositoryImpl(httpClient: http.Client()),
+          ),
+        ),
+        update: (_, downloadFileUseCase, previous) {
+          return previous ?? DownloadProvider(downloadFileUseCase: downloadFileUseCase);
+        },
       ),
       
       ChangeNotifierProxyProvider2<BrowseFilesUseCase, CheckServerHealthUseCase, FileBrowserProvider>(

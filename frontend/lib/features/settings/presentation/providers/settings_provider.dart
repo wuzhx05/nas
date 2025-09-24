@@ -1,6 +1,7 @@
 import 'package:file_browser_app/core/constants/app_constants.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:path/path.dart' as path;
 import '../../../../config/app_config.dart';
 
 /// 设置状态管理类
@@ -10,6 +11,7 @@ import '../../../../config/app_config.dart';
 class SettingsProvider with ChangeNotifier {
   static const String _serverAddressKey = 'server_address';
   static const String _serverPortKey = 'server_port';
+  static const String _downloadPathKey = 'download_path';
     
   /// 服务器地址
   String _serverAddress = DefaultUrls.hostAddress;
@@ -17,8 +19,14 @@ class SettingsProvider with ChangeNotifier {
   /// 服务器端口
   int _serverPort = DefaultUrls.apiPort;
   
+  /// 下载路径
+  String _downloadPath = '';
+  
   /// 是否正在保存设置
   bool _isSaving = false;
+  
+  /// 是否已初始化
+  bool _isInitialized = false;
   
   /// 创建设置状态管理类
   SettingsProvider();
@@ -31,8 +39,14 @@ class SettingsProvider with ChangeNotifier {
   /// 获取服务器端口
   int get serverPort => _serverPort;
   
+  /// 获取下载路径
+  String get downloadPath => _downloadPath;
+  
   /// 是否正在保存
   bool get isSaving => _isSaving;
+  
+  /// 是否已初始化
+  bool get isInitialized => _isInitialized;
   
   /// 获取完整的服务器URL
   String get serverUrl => 'http://$_serverAddress:$_serverPort';
@@ -41,22 +55,38 @@ class SettingsProvider with ChangeNotifier {
   /// 
   /// 从SharedPreferences加载已保存的设置
   Future<void> initialize() async {
+    if (_isInitialized) return;
+    
     try {
+      // 在Web端，给SharedPreferences更多时间初始化
+      if (kIsWeb) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      
       final prefs = await SharedPreferences.getInstance();
       
       _serverAddress = prefs.getString(_serverAddressKey) ?? DefaultUrls.hostAddress;
       _serverPort = prefs.getInt(_serverPortKey) ?? DefaultUrls.apiPort;
+      _downloadPath = prefs.getString(_downloadPathKey) ?? '';
       
       // 如果有保存的配置，更新AppConfig
       if (_serverAddress != DefaultUrls.hostAddress || _serverPort != DefaultUrls.apiPort) {
         AppConfig.instance.setCustomServerConfig(_serverAddress, _serverPort);
       }
       
+      _isInitialized = true;
       notifyListeners();
+      
+      if (kDebugMode) {
+        print('设置初始化成功: 服务器=$_serverAddress:$_serverPort, 下载路径=$_downloadPath');
+      }
     } catch (e) {
       if (kDebugMode) {
         print('加载设置失败: $e');
       }
+      // 即使加载失败，也标记为已初始化，使用默认值
+      _isInitialized = true;
+      notifyListeners();
     }
   }
   
@@ -80,24 +110,58 @@ class SettingsProvider with ChangeNotifier {
     }
   }
   
+  /// 更新下载路径
+  /// 
+  /// [path] 新的下载路径
+  void updateDownloadPath(String path) {
+    if (_downloadPath != path) {
+      _downloadPath = path.trim();
+      notifyListeners();
+    }
+  }
+  
   /// 保存设置
   /// 
   /// 将当前设置保存到SharedPreferences
   /// 返回是否保存成功
   Future<bool> saveSettings() async {
+    // 确保已初始化
+    if (!_isInitialized) {
+      await initialize();
+    }
+    
     _isSaving = true;
     notifyListeners();
     
     try {
       final prefs = await SharedPreferences.getInstance();
       
-      await Future.wait([
-        prefs.setString(_serverAddressKey, _serverAddress),
-        prefs.setInt(_serverPortKey, _serverPort),
-      ]);
+      // 在Web端使用分开保存，增加稳定性
+      if (kIsWeb) {
+        await prefs.setString(_serverAddressKey, _serverAddress);
+        await Future.delayed(const Duration(milliseconds: 10));
+        await prefs.setInt(_serverPortKey, _serverPort);
+        await Future.delayed(const Duration(milliseconds: 10));
+        await prefs.setString(_downloadPathKey, _downloadPath);
+        
+        // 强制提交更改
+        if (kDebugMode) {
+          print('Web端设置保存: 服务器=$_serverAddress:$_serverPort, 下载路径=$_downloadPath');
+        }
+      } else {
+        await Future.wait([
+          prefs.setString(_serverAddressKey, _serverAddress),
+          prefs.setInt(_serverPortKey, _serverPort),
+          prefs.setString(_downloadPathKey, _downloadPath),
+        ]);
+      }
       
       // 更新AppConfig中的服务器配置
       AppConfig.instance.setCustomServerConfig(_serverAddress, _serverPort);
+      
+      if (kDebugMode) {
+        print('设置保存成功');
+      }
       
       return true;
     } catch (e) {
@@ -115,6 +179,7 @@ class SettingsProvider with ChangeNotifier {
   void resetToDefaults() {
     _serverAddress = DefaultUrls.hostAddress;
     _serverPort = DefaultUrls.apiPort;
+    _downloadPath = '';
     
     // 清除AppConfig中的自定义配置
     AppConfig.instance.clearCustomServerConfig();
@@ -176,9 +241,65 @@ class SettingsProvider with ChangeNotifier {
     return null;
   }
   
+  /// 验证下载路径
+  /// 
+  /// [pathString] 要验证的路径字符串
+  /// 返回错误信息，如果为null则表示验证通过
+  String? validateDownloadPath(String pathString) {
+    final trimmedPath = pathString.trim();
+    
+    // 空路径是允许的，表示使用默认路径
+    if (trimmedPath.isEmpty) {
+      return null;
+    }
+    
+    // 检查路径格式是否合法
+    try {
+      // 在不同平台上验证路径格式
+      if (kIsWeb) {
+        // Web端不需要验证本地路径
+        return null;
+      }
+      
+      // 检查路径是否为绝对路径
+      if (!path.isAbsolute(trimmedPath)) {
+        return '请输入绝对路径';
+      }
+      
+      return null;
+    } catch (e) {
+      return '无效的路径格式';
+    }
+  }
+  
   /// 检查设置是否有变更
   bool get hasChanges {
     return _serverAddress != DefaultUrls.hostAddress || 
-           _serverPort != DefaultUrls.apiPort;
+           _serverPort != DefaultUrls.apiPort ||
+           _downloadPath.isNotEmpty;
+  }
+  
+  /// 测试SharedPreferences是否可用（主要用于调试）
+  Future<bool> testPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const testKey = 'test_key';
+      const testValue = 'test_value';
+      
+      await prefs.setString(testKey, testValue);
+      final result = prefs.getString(testKey);
+      await prefs.remove(testKey);
+      
+      final success = result == testValue;
+      if (kDebugMode) {
+        print('SharedPreferences测试: ${success ? "成功" : "失败"}');
+      }
+      return success;
+    } catch (e) {
+      if (kDebugMode) {
+        print('SharedPreferences测试失败: $e');
+      }
+      return false;
+    }
   }
 }

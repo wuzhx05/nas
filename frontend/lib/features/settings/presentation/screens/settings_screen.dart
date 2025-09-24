@@ -19,6 +19,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _serverAddressController;
   late final TextEditingController _serverPortController;
+  late final TextEditingController _downloadPathController;
   final _formKey = GlobalKey<FormState>();
   
   @override
@@ -27,12 +28,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final settingsProvider = context.read<SettingsProvider>();
     _serverAddressController = TextEditingController(text: settingsProvider.serverAddress);
     _serverPortController = TextEditingController(text: settingsProvider.serverPort.toString());
+    _downloadPathController = TextEditingController(text: settingsProvider.downloadPath);
   }
   
   @override
   void dispose() {
     _serverAddressController.dispose();
     _serverPortController.dispose();
+    _downloadPathController.dispose();
     super.dispose();
   }
   
@@ -156,6 +159,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final provider = context.read<SettingsProvider>();
                   provider.updateServerPort(port);
                 }
+              },
+            ),
+            
+            const SizedBox(height: Numbers.defaultPadding),
+            
+            // 下载路径输入框
+            TextFormField(
+              controller: _downloadPathController,
+              decoration: const InputDecoration(
+                labelText: Strings.downloadPath,
+                hintText: Strings.downloadPathHint,
+                helperText: Strings.downloadPathHelper,
+                prefixIcon: Icon(Icons.folder),
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                final provider = context.read<SettingsProvider>();
+                return provider.validateDownloadPath(value ?? '');
+              },
+              onChanged: (value) {
+                final provider = context.read<SettingsProvider>();
+                provider.updateDownloadPath(value);
               },
             ),
           ],
@@ -416,6 +441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               // 更新输入框
               _serverAddressController.text = provider.serverAddress;
               _serverPortController.text = provider.serverPort.toString();
+              _downloadPathController.text = provider.downloadPath;
               
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(

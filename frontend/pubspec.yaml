@@ -25,6 +25,12 @@ dependencies:
   # Persistent storage
   shared_preferences: ^2.2.2
   
+  # Path utilities
+  path: ^1.8.3
+  
+  # Web support (for Web platform only)
+  web: ^0.5.1
+  
   # Icons
   cupertino_icons: ^1.0.2
 

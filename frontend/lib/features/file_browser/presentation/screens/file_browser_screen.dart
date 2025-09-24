@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
+import '../../../settings/presentation/providers/settings_provider.dart';
 import '../providers/file_browser_provider.dart';
+import '../providers/download_provider.dart';
 import '../widgets/breadcrumb_navigation.dart';
 import '../widgets/connection_status_indicator.dart';
 import '../widgets/error_display_widget.dart';
@@ -31,6 +33,14 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
   
   /// 初始化文件浏览器
   Future<void> _initializeFileBrowser() async {
+    // 确保SettingsProvider已初始化
+    final settingsProvider = context.read<SettingsProvider>();
+    if (!settingsProvider.isInitialized) {
+      await settingsProvider.initialize();
+    }
+    
+    if (!mounted) return;
+    
     final provider = context.read<FileBrowserProvider>();
     
     // 检查服务器连接状态
@@ -266,10 +276,10 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
               if (!item.isDirectory) ...[
                 ListTile(
                   leading: const Icon(Icons.download),
-                  title: const Text('下载'),
+                  title: const Text(Strings.download),
                   onTap: () {
                     Navigator.pop(context);
-                    // TODO: 实现下载功能
+                    _downloadFile(item);
                   },
                 ),
               ],
@@ -332,5 +342,71 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
         ],
       ),
     );
+  }
+  
+  /// 下载文件
+  /// 
+  /// [item] 要下载的文件项
+  Future<void> _downloadFile(dynamic item) async {
+    final downloadProvider = context.read<DownloadProvider>();
+    final settingsProvider = context.read<SettingsProvider>();
+    
+    // 获取自定义下载路径
+    final customDownloadPath = settingsProvider.downloadPath.isNotEmpty 
+        ? settingsProvider.downloadPath 
+        : null;
+    
+    // 显示下载开始的消息
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${Strings.downloading} ${item.name}'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+    
+    try {
+      // 开始下载
+      final success = await downloadProvider.downloadFile(
+        item.path,
+        customSavePath: customDownloadPath,
+      );
+      
+      if (mounted) {
+        if (success) {
+          // 下载成功
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${Strings.downloadSuccess}: ${item.name}'),
+              backgroundColor: Theme.of(context).colorScheme.primary,
+              duration: const Duration(seconds: 3),
+            ),
+          );
+        } else {
+          // 下载失败
+          final result = downloadProvider.getDownloadResult(item.path);
+          final errorMessage = result?.errorMessage ?? Strings.downloadFailed;
+          
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$errorMessage: ${item.name}'),
+              backgroundColor: Theme.of(context).colorScheme.error,
+              duration: const Duration(seconds: 5),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${Strings.downloadFailed}: $e'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+    }
   }
 }
