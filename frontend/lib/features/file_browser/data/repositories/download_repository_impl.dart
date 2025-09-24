@@ -39,7 +39,9 @@ class DownloadRepositoryImpl implements DownloadRepository {
   @override
   String getDownloadUrl(String filePath) {
     final baseUrl = AppConfig.instance.baseUrl;
-    final encodedPath = Uri.encodeComponent(filePath);
+    // 确保下载路径使用正斜杠分隔符，与浏览请求保持一致
+    final normalizedPath = filePath.replaceAll('\\', '/');
+    final encodedPath = Uri.encodeComponent(normalizedPath);
     return '$baseUrl${AppConfig.instance.apiEndpoints.download}?path=$encodedPath';
   }
   

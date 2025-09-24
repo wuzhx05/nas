@@ -63,7 +63,10 @@ class FileBrowserProvider with ChangeNotifier {
   /// 获取路径段列表（用于面包屑导航）
   List<String> get pathSegments {
     if (_currentPath.isEmpty) return [];
-    return _currentPath.split('/').where((s) => s.isNotEmpty).toList();
+    
+    // 同时支持正斜杠和反斜杠作为分隔符
+    String normalizedPath = _currentPath.replaceAll('\\', '/');
+    return normalizedPath.split('/').where((s) => s.isNotEmpty).toList();
   }
   
   /// 获取当前目录中的目录数量
@@ -105,7 +108,29 @@ class FileBrowserProvider with ChangeNotifier {
   /// 
   /// [path] 目录路径
   Future<void> navigateToDirectory(String path) async {
-    await browseDirectory(path: path);
+    if (kDebugMode) {
+      print('导航到目录: $path (当前路径: $_currentPath)');
+    }
+    
+    // 服务器返回的路径已经是完整路径，直接使用
+    // 只需要移除开头和结尾的斜杠进行标准化
+    String fullPath = path;
+    
+    // 移除开头的斜杠
+    if (fullPath.startsWith('/')) {
+      fullPath = fullPath.substring(1);
+    }
+    
+    // 移除结尾的斜杠
+    if (fullPath.endsWith('/')) {
+      fullPath = fullPath.substring(0, fullPath.length - 1);
+    }
+    
+    if (kDebugMode) {
+      print('标准化后的路径: $fullPath');
+    }
+    
+    await browseDirectory(path: fullPath);
   }
   
   /// 返回上级目录
@@ -124,8 +149,16 @@ class FileBrowserProvider with ChangeNotifier {
   /// 
   /// [pathSegments] 路径段列表
   Future<void> navigateToPath(List<String> pathSegments) async {
-    final path = pathSegments.join('/');
-    await browseDirectory(path: path.isEmpty ? null : path);
+    // 构造完整路径，确保路径段正确连接
+    String fullPath;
+    if (pathSegments.isEmpty) {
+      fullPath = '';
+    } else {
+      // 使用正斜杠连接路径段，与服务器期望的格式一致
+      fullPath = pathSegments.join('/');
+    }
+    
+    await browseDirectory(path: fullPath.isEmpty ? null : fullPath);
   }
   
   /// 刷新当前目录

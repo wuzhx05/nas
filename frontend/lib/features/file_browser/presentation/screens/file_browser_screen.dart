@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
@@ -239,7 +240,12 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
         return FileItemWidget(
           item: item,
           onDoubleTap: item.isDirectory
-              ? () => provider.navigateToDirectory(item.path)
+              ? () {
+                  if (kDebugMode) {
+                    print('点击目录: ${item.name}, 路径: ${item.path}');
+                  }
+                  provider.navigateToDirectory(item.path);
+                }
               : null,
           onTap: () {
             // 这里可以添加单击事件处理

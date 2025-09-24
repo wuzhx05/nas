@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../../../../config/app_config.dart';
 import '../../../../core/network/network_client.dart';
 import '../models/browse_response_model.dart';
@@ -35,7 +36,17 @@ class FileBrowserRemoteDataSource {
     final queryParameters = <String, String>{};
     
     if (path != null && path.isNotEmpty) {
-      queryParameters['path'] = path;
+      // 确保路径使用正斜杠分隔符，服务器期望这种格式
+      final normalizedPath = path.replaceAll('\\', '/');
+      queryParameters['path'] = normalizedPath;
+      
+      if (kDebugMode) {
+        print('发送浏览请求 - 完整路径: "$normalizedPath"');
+      }
+    } else {
+      if (kDebugMode) {
+        print('发送浏览请求 - 根目录');
+      }
     }
     
     final response = await networkClient.get(

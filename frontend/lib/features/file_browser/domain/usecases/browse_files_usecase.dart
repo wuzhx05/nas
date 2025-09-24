@@ -21,35 +21,18 @@ class BrowseFilesUseCase {
     // 在这里可以添加业务逻辑验证
     // 例如：路径格式验证、权限检查等
     
-    // 标准化路径
-    final normalizedPath = _normalizePath(path);
+    // 保持路径的完整性，不做标准化处理
+    // 确保发送给服务器的是完整路径
+    final fullPath = path;
     
     // 调用仓储层获取数据
-    final response = await repository.browseFiles(path: normalizedPath);
+    final response = await repository.browseFiles(path: fullPath);
     
     // 在这里可以添加后处理逻辑
     // 例如：排序、过滤、数据转换等
     final sortedItems = _sortItems(response.items);
     
     return response.copyWith(items: sortedItems);
-  }
-  
-  /// 标准化路径
-  /// 
-  /// 确保路径格式的一致性
-  String? _normalizePath(String? path) {
-    if (path == null || path.isEmpty) return null;
-    
-    // 移除开头和结尾的斜杠
-    String normalized = path.trim();
-    if (normalized.startsWith('/')) {
-      normalized = normalized.substring(1);
-    }
-    if (normalized.endsWith('/') && normalized.length > 1) {
-      normalized = normalized.substring(0, normalized.length - 1);
-    }
-    
-    return normalized.isEmpty ? null : normalized;
   }
   
   /// 对文件项进行排序
