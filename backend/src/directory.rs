@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json;
 use std::path::PathBuf;
@@ -133,20 +134,13 @@ impl Directory {
                             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                                 let file_path = r.logic_path.clone() + &name;
                                 let metadata = path.metadata().ok();
-                                let size = metadata.as_ref().and_then(|m| Some(m.len()));
-                                let modified_time = metadata
-                                    .as_ref()
-                                    .and_then(|m| m.modified().ok())
-                                    .and_then(|t| {
-                                        t.duration_since(std::time::UNIX_EPOCH)
-                                            .ok()
-                                            .map(|d| d.as_secs().to_string())
-                                    });
-                                let mime_type = Some(
-                                    mime_guess::from_path(&path)
-                                        .first_or_octet_stream()
-                                        .to_string(),
-                                );
+                                let size = metadata.as_ref().map(|m| m.len());
+                                let modified_time = metadata.as_ref().and_then(|m| m.modified().ok()).map(|t| {
+                                    let datetime: DateTime<Utc> = t.into();
+                                    datetime.to_rfc3339()
+                                });
+                                let mime_type =
+                                    Some(mime_guess::from_path(&path).first_or_octet_stream().to_string());
                                 files.push(FileItem {
                                     name: name.to_string(),
                                     path: file_path,
