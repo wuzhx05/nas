@@ -1,272 +1,231 @@
-# NAS文件浏览器 - 架构设计文档
+# 前端架构设计文档
 
-## 1. 项目概述
+## 项目概述
 
-### 1.1 项目简介
-NAS文件浏览器是一个基于Flutter开发的跨平台文件浏览应用程序，用于浏览和管理网络附加存储（NAS）设备上的文件。该应用采用现代软件工程实践，遵循清洁架构（Clean Architecture）原则。
+基于 Flutter 的跨平台文件浏览应用，采用清洁架构（Clean Architecture）设计，支持 Web、Windows 和 Android 平台。
 
-### 1.2 技术栈
-- **前端框架**: Flutter 3.x
-- **开发语言**: Dart 3.x
-- **状态管理**: Provider
-- **网络请求**: HTTP Package
-- **JSON序列化**: json_annotation + json_serializable
-- **依赖注入**: Provider (作为DI容器)
+**技术栈**:
+- Flutter 3.x + Dart 3.x
+- Provider (状态管理和依赖注入)
+- HTTP (网络请求)
+- json_annotation + json_serializable (JSON 序列化)
 
-### 1.3 项目目标
-- 提供直观易用的文件浏览界面
-- 支持多平台部署（Android、iOS、Web、Desktop）
-- 具备良好的可维护性和可扩展性
-- 遵循软件工程最佳实践
+## 架构设计
 
-## 2. 架构设计
+### 整体架构
 
-### 2.1 整体架构
-本项目采用**清洁架构（Clean Architecture）**，结合**领域驱动设计（DDD）**原则，实现了高内聚、低耦合的系统设计。
+采用清洁架构（Clean Architecture），遵循依赖倒置原则：
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Presentation Layer                       │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
-│  │   Screens   │  │   Widgets   │  │      Providers      │ │
-│  └─────────────┘  └─────────────┘  └─────────────────────┘ │
-├─────────────────────────────────────────────────────────────┤
-│                     Domain Layer                            │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
-│  │  Entities   │  │  Use Cases  │  │    Repositories     │ │
-│  └─────────────┘  └─────────────┘  └─────────────────────┘ │
-├─────────────────────────────────────────────────────────────┤
-│                      Data Layer                             │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
-│  │   Models    │  │ Data Sources│  │  Repositories Impl  │ │
-│  └─────────────┘  └─────────────┘  └─────────────────────┘ │
-├─────────────────────────────────────────────────────────────┤
-│                      Core Layer                             │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
-│  │ Constants   │  │   Utils     │  │    Network/Error    │ │
-│  └─────────────┘  └─────────────┘  └─────────────────────┘ │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────┐
+│        Presentation Layer                    │
+│    (Screens, Widgets, Providers)             │
+├──────────────────────────────────────────────┤
+│        Domain Layer                          │
+│    (Entities, Use Cases, Repositories)       │
+├──────────────────────────────────────────────┤
+│        Data Layer                            │
+│    (Models, Data Sources, Repositories Impl) │
+├──────────────────────────────────────────────┤
+│        Core Layer                            │
+│    (Constants, Utils, Network, Error)        │
+└──────────────────────────────────────────────┘
 ```
 
-### 2.2 层级职责
+### 层级职责
 
-#### 2.2.1 表示层（Presentation Layer）
-- **职责**: 处理用户界面和用户交互
-- **组件**:
-  - `Screens`: 应用页面
-  - `Widgets`: 可复用UI组件
-  - `Providers`: 状态管理（使用Provider模式）
+**Presentation Layer（表示层）**
+- 处理 UI 渲染和用户交互
+- 使用 Provider 管理状态
+- 调用 Use Cases 执行业务逻辑
 
-#### 2.2.2 领域层（Domain Layer）
-- **职责**: 包含业务逻辑和业务规则
-- **组件**:
-  - `Entities`: 业务实体，不依赖外部框架
-  - `Use Cases`: 具体的业务用例
-  - `Repositories`: 数据访问接口（抽象）
+**Domain Layer（领域层）**
+- 定义业务实体（Entities）
+- 封装业务逻辑（Use Cases）
+- 定义数据访问接口（Repository 抽象）
 
-#### 2.2.3 数据层（Data Layer）
-- **职责**: 数据获取和持久化
-- **组件**:
-  - `Models`: 数据传输对象（DTO），支持JSON序列化
-  - `Data Sources`: 具体的数据源实现
-  - `Repositories Implementations`: 仓储接口的具体实现
+**Data Layer（数据层）**
+- 实现 Repository 接口
+- 处理数据源访问（API、本地存储）
+- 数据模型转换（DTO ↔ Entity）
 
-#### 2.2.4 核心层（Core Layer）
-- **职责**: 提供通用功能和基础设施
-- **组件**:
-  - `Constants`: 应用常量
-  - `Utils`: 工具类
-  - `Network`: 网络通信基础设施
-  - `Error`: 错误处理机制
+**Core Layer（核心层）**
+- 提供通用功能和基础设施
+- 网络客户端、错误处理、工具类
 
-## 3. 目录结构
+## 目录结构
 
 ```
 lib/
-├── main.dart                           # 应用入口
-├── config/                             # 配置文件
-│   └── app_config.dart                 # 应用配置
-├── core/                               # 核心层
-│   ├── constants/                      # 常量定义
-│   │   └── app_constants.dart
-│   ├── error/                          # 错误处理
-│   │   └── exceptions.dart
-│   ├── network/                        # 网络层
-│   │   └── network_client.dart
-│   ├── utils/                          # 工具类
-│   │   ├── file_utils.dart
-│   │   └── date_utils.dart
-│   └── di/                             # 依赖注入
-│       └── dependency_injection.dart
-├── features/                           # 功能模块
-│   └── file_browser/                   # 文件浏览功能
-│       ├── data/                       # 数据层
-│       │   ├── models/                 # 数据模型
-│       │   ├── datasources/            # 数据源
-│       │   └── repositories/           # 仓储实现
-│       ├── domain/                     # 领域层
-│       │   ├── entities/               # 业务实体
-│       │   ├── repositories/           # 仓储接口
-│       │   └── usecases/               # 用例
-│       └── presentation/               # 表示层
-│           ├── providers/              # 状态管理
-│           ├── screens/                # 页面
-│           └── widgets/                # 组件
-└── docs/                               # 文档
-    └── architecture.md                 # 架构文档
+├── main.dart                    # 应用入口
+├── config/                      # 配置
+│   └── app_config.dart          # API 地址等配置
+├── core/                        # 核心层
+│   ├── constants/               # 常量定义
+│   ├── error/                   # 错误处理
+│   ├── network/                 # 网络客户端
+│   ├── utils/                   # 工具类
+│   └── di/                      # 依赖注入
+└── features/                    # 功能模块（按功能分组）
+    └── file_browser/            # 文件浏览功能
+        ├── data/                # 数据层
+        │   ├── models/          # 数据模型 (JSON 映射)
+        │   ├── datasources/     # 数据源 (API 调用)
+        │   └── repositories/    # Repository 实现
+        ├── domain/              # 领域层
+        │   ├── entities/        # 业务实体
+        │   ├── repositories/    # Repository 接口
+        │   └── usecases/        # 业务用例
+        └── presentation/        # 表示层
+            ├── providers/       # 状态管理
+            ├── screens/         # 页面
+            └── widgets/         # UI 组件
 ```
 
-## 4. 核心组件说明
+## 核心组件
 
-### 4.1 状态管理
-使用Provider模式进行状态管理：
-- `FileBrowserProvider`: 管理文件浏览相关状态
-- 通过依赖注入注入用例对象
-- 提供响应式状态更新
+### 状态管理（Provider）
 
-### 4.2 网络通信
-- `NetworkClient`: 统一的HTTP客户端
-- `AppConfig`: 集中管理API配置
-- 统一的错误处理和超时机制
+使用 Provider 实现状态管理和依赖注入：
 
-### 4.3 错误处理
-- `AppException`: 自定义异常体系
-- `ExceptionHandler`: 统一异常处理
-- 用户友好的错误信息转换
+```dart
+// Provider 管理状态
+class FileBrowserProvider extends ChangeNotifier {
+  final BrowseFilesUseCase browseFilesUseCase;
+  
+  FileBrowserProvider(this.browseFilesUseCase);
+  
+  Future<void> loadFiles(String path) async {
+    // 调用 Use Case
+    final result = await browseFilesUseCase.call(path);
+    // 更新状态
+    notifyListeners();
+  }
+}
 
-### 4.4 依赖注入
-- 使用Provider作为DI容器
-- 遵循依赖倒置原则
-- 便于单元测试和功能扩展
-
-## 5. 数据流
-
-### 5.1 典型的数据流程
+// 依赖注入配置
+class DependencyInjection {
+  static List<Provider> get providers => [
+    ChangeNotifierProvider(
+      create: (_) => FileBrowserProvider(
+        BrowseFilesUseCase(FileBrowserRepositoryImpl()),
+      ),
+    ),
+  ];
+}
 ```
-用户操作 → Provider → Use Case → Repository → Data Source → API
-                ↓
-用户界面 ← Provider ← Use Case ← Repository ← Data Source ← 响应
+
+### 网络通信
+
+统一的 HTTP 客户端封装：
+
+```dart
+class NetworkClient {
+  final http.Client client;
+  final String baseUrl;
+  
+  Future<T> get<T>(String endpoint) async {
+    final response = await client.get(Uri.parse('$baseUrl$endpoint'));
+    // 统一错误处理和响应解析
+    return _handleResponse(response);
+  }
+}
 ```
 
-### 5.2 具体示例：浏览文件
-1. 用户点击文件夹 → `FileBrowserScreen`
-2. 触发状态管理 → `FileBrowserProvider.navigateToDirectory()`
-3. 调用用例 → `BrowseFilesUseCase.call()`
-4. 访问仓储 → `FileBrowserRepository.browseFiles()`
-5. 调用数据源 → `FileBrowserRemoteDataSource.browseFiles()`
-6. 发起网络请求 → `NetworkClient.get()`
-7. 解析响应 → `BrowseResponseModel.fromJson()`
-8. 转换为实体 → `BrowseResponseEntity`
-9. 更新状态 → `FileBrowserProvider.notifyListeners()`
-10. 刷新UI → `Consumer<FileBrowserProvider>`
+### 错误处理
 
-## 6. 设计原则
+自定义异常体系：
 
-### 6.1 SOLID原则
-- **单一职责原则（SRP）**: 每个类只有一个修改的理由
-- **开闭原则（OCP）**: 对扩展开放，对修改关闭
-- **里氏替换原则（LSP）**: 子类能够替换其父类
-- **接口隔离原则（ISP）**: 不应该强迫类依赖它们不使用的接口
-- **依赖倒置原则（DIP）**: 高层模块不应该依赖低层模块
+```dart
+abstract class AppException implements Exception {
+  final String message;
+  AppException(this.message);
+}
 
-### 6.2 清洁架构原则
-- **依赖规则**: 依赖关系只能由外向内
-- **业务逻辑独立**: 核心业务逻辑不依赖框架
-- **可测试性**: 每一层都可以独立测试
+class NetworkException extends AppException {
+  NetworkException(String message) : super(message);
+}
+```
 
-### 6.3 DDD原则
-- **领域模型**: 以业务为中心建模
-- **聚合根**: 确保数据一致性
-- **仓储模式**: 抽象数据访问
+## 数据流
 
-## 7. 扩展性设计
+典型的数据流程（以浏览文件为例）：
 
-### 7.1 功能扩展
-- 新增功能模块：在`features/`目录下创建新模块
-- 遵循相同的分层架构
-- 通过依赖注入注册新的服务
+```
+用户点击文件夹
+    ↓
+FileBrowserScreen (UI)
+    ↓
+FileBrowserProvider.navigateToDirectory()
+    ↓
+BrowseFilesUseCase.call()
+    ↓
+FileBrowserRepository.browseFiles()
+    ↓
+FileBrowserRemoteDataSource (HTTP 请求)
+    ↓
+API 响应
+    ↓
+BrowseResponseModel.fromJson() (数据模型)
+    ↓
+转换为 Entity (业务实体)
+    ↓
+返回到 Provider
+    ↓
+notifyListeners() 更新 UI
+    ↓
+Consumer<FileBrowserProvider> 重建组件
+```
 
-### 7.2 平台扩展
-- 支持多平台部署
-- 平台特定代码通过抽象接口隔离
-- 配置文件支持平台差异
+**关键点**:
+1. UI 只依赖 Provider，不直接调用数据层
+2. Use Case 封装业务逻辑
+3. Repository 抽象数据来源
+4. 数据模型和业务实体分离
 
-### 7.3 数据源扩展
-- 可轻松添加新的数据源（本地存储、缓存等）
-- 通过仓储模式隔离数据源变化
-- 支持数据源的组合使用
+## 设计原则
 
-## 8. 测试策略
+### SOLID 原则
 
-### 8.1 单元测试
-- 每个用例的独立测试
-- 仓储接口的模拟实现
-- 工具类的功能测试
+- **单一职责**: 每个类只负责一件事
+- **开闭原则**: 对扩展开放，对修改关闭
+- **依赖倒置**: 依赖抽象而非具体实现
 
-### 8.2 集成测试
-- API接口测试
-- 数据流完整性测试
-- 跨层集成测试
+### 清洁架构
 
-### 8.3 UI测试
-- 组件功能测试
-- 用户交互流程测试
-- 响应式布局测试
+- **依赖规则**: 依赖只能由外层指向内层
+- **业务逻辑独立**: 核心逻辑不依赖 UI 框架
+- **可测试性**: 各层可独立测试
 
-## 9. 性能优化
+## 扩展指南
 
-### 9.1 网络优化
-- 请求超时设置
-- 错误重试机制
-- 连接池管理
+### 添加新功能
 
-### 9.2 内存优化
-- 图片懒加载
-- 列表虚拟化
-- 及时释放资源
+1. 在 `features/` 下创建新模块
+2. 按照相同的分层结构组织代码
+3. 在 `DependencyInjection` 中注册新的 Provider
 
-### 9.3 UI优化
-- 状态管理优化
-- 不必要的重建避免
-- 动画性能优化
+### 添加新数据源
 
-## 10. 安全考虑
+1. 在 Data Layer 实现新的 DataSource
+2. 更新 Repository 实现使用新数据源
+3. Domain Layer 和 Presentation Layer 无需修改
 
-### 10.1 网络安全
-- HTTPS通信
-- 请求验证
-- 敏感信息保护
+### 支持新平台
 
-### 10.2 数据安全
-- 输入验证
-- 输出转义
-- 错误信息脱敏
+Flutter 已内置跨平台支持，只需：
+1. 确保依赖包支持目标平台
+2. 处理平台特定的 UI 差异（如有）
+3. 配置平台特定的构建选项
 
-## 11. 部署与发布
+## 相关文档
 
-### 11.1 构建配置
-- 环境区分（开发/测试/生产）
-- 配置文件管理
-- 构建脚本自动化
-
-### 11.2 发布流程
-- 代码审查
-- 自动化测试
-- 版本管理
-- 发布验证
-
-## 12. 维护与监控
-
-### 12.1 日志管理
-- 分级日志记录
-- 错误跟踪
-- 性能监控
-
-### 12.2 版本管理
-- 语义化版本控制
-- 变更日志
-- 向后兼容性
+- [项目 README](../../README.md) - 项目概览和快速开始
+- [环境配置指南](../../docs/SETUP.md) - 开发环境搭建
+- [API 文档](../../docs/API.md) - 后端接口说明
+- [部署指南](../../docs/DEPLOYMENT.md) - 生产环境部署
 
 ---
 
-此架构设计文档为NAS文件浏览器项目提供了全面的技术指导，确保项目的可维护性、可扩展性和代码质量。随着项目的发展，本文档将持续更新以反映最新的架构决策和最佳实践。
+**版本**: 1.0.0  
+**最后更新**: 2026-01-24
