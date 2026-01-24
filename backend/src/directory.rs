@@ -191,7 +191,7 @@ impl Directory {
                     new_path.push(part);
                 }
                 if new_path.exists() {
-                    let logic_path = format!("{}{}/", r.logic_path, part);
+                    let logic_path = format!("{}{}/", r.logic_path, parts.join("/"));
                     Some(Directory::Real(RealDirectory::new(logic_path, new_path)))
                 } else {
                     None
