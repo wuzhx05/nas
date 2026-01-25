@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import '../../../../config/app_config.dart';
 import '../../../../core/network/network_client.dart';
+import '../../../../core/services/security_service.dart';
 import '../models/browse_response_model.dart';
 
 /// 文件浏览远程数据源
@@ -22,6 +23,7 @@ class FileBrowserRemoteDataSource {
       _networkClient = NetworkClient(
         baseUrl: AppConfig.instance.baseUrl,
         timeout: AppConfig.instance.apiTimeout,
+        client: SecurityService.instance.getHttpClient(),
       );
     }
     return _networkClient!;

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as path;
 import '../../../../config/app_config.dart';
+import '../../../../core/services/security_service.dart';
 
 /// 设置状态管理类
 /// 
@@ -27,6 +28,9 @@ class SettingsProvider with ChangeNotifier {
   
   /// 是否已初始化
   bool _isInitialized = false;
+
+  /// Identity Status
+  bool get hasIdentity => SecurityService.instance.isConfigured;
   
   /// 创建设置状态管理类
   SettingsProvider();
@@ -118,6 +122,37 @@ class SettingsProvider with ChangeNotifier {
       _downloadPath = path.trim();
       notifyListeners();
     }
+  }
+
+  /// Import Identity Config
+  Future<void> importIdentity(String password) async {
+    _isSaving = true;
+    notifyListeners();
+    try {
+      final serverUrlUrl = await SecurityService.instance.importIdentity(password);
+      if (serverUrlUrl != null) {
+         // Parse serverUrl to update address/port to avoid redundancy
+         try {
+           final uri = Uri.parse(serverUrlUrl);
+           _serverAddress = uri.host;
+           _serverPort = uri.port;
+           // Save these updates
+           final prefs = await SharedPreferences.getInstance();
+           await prefs.setString(_serverAddressKey, _serverAddress);
+           await prefs.setInt(_serverPortKey, _serverPort);
+           AppConfig.instance.setCustomServerConfig(_serverAddress, _serverPort);
+         } catch (_) {}
+      }
+    } finally {
+      _isSaving = false;
+      notifyListeners();
+    }
+  }
+  
+  /// Clear Identity
+  Future<void> clearIdentity() async {
+    await SecurityService.instance.clearIdentity();
+    notifyListeners();
   }
   
   /// 保存设置

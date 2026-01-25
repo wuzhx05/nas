@@ -33,6 +33,9 @@ dependencies:
   
   # Icons
   cupertino_icons: ^1.0.2
+  file_picker: ^8.0.7
+  flutter_secure_storage: ^10.0.0
+  encrypt: ^5.0.3
 
 dev_dependencies:
   flutter_test:

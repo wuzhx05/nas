@@ -3,10 +3,13 @@ import 'package:provider/provider.dart';
 import 'config/app_config.dart';
 import 'core/constants/app_constants.dart';
 import 'core/di/dependency_injection.dart';
+import 'core/services/security_service.dart';
 import 'features/file_browser/presentation/screens/file_browser_screen.dart';
 
 /// 应用程序入口点
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SecurityService.instance.initialize();
   runApp(const NasFileBrowserApp());
 }
 

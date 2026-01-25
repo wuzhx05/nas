@@ -14,6 +14,10 @@ pub(crate) struct JsonChild {
     pub(crate) name: String,
     #[serde(flatten)]
     pub(crate) kind: DirectoryKind,
+    #[serde(default)]
+    pub(crate) readers: Vec<String>,
+    #[serde(default)]
+    pub(crate) writers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -27,12 +31,16 @@ pub(crate) enum DirectoryKind {
 pub struct RealDirectory {
     pub(crate) logic_path: String,
     pub real_path: PathBuf,
+    pub(crate) readers: Vec<String>,
+    pub(crate) writers: Vec<String>,
 }
 
 #[derive(Clone)]
 pub struct VirtualDirectory {
     pub(crate) logic_path: String,
     pub(crate) children: Vec<(String, Directory)>,
+    pub(crate) readers: Vec<String>,
+    pub(crate) writers: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -58,24 +66,60 @@ pub struct FileItem {
 }
 
 impl RealDirectory {
-    pub(crate) fn new(logic_path: String, real_path: PathBuf) -> Self {
+    pub(crate) fn new(logic_path: String, real_path: PathBuf, readers: Vec<String>, writers: Vec<String>) -> Self {
         RealDirectory {
             logic_path,
             real_path,
+            readers,
+            writers,
         }
+    }
+
+    pub fn can_read(&self, user: &str) -> bool {
+        self.readers.contains(&user.to_string()) || self.writers.contains(&user.to_string())
+    }
+
+    pub fn can_write(&self, user: &str) -> bool {
+        self.writers.contains(&user.to_string())
     }
 }
 
 impl VirtualDirectory {
-    pub(crate) fn new(logic_path: String, children: Vec<(String, Directory)>) -> Self {
+    pub(crate) fn new(logic_path: String, children: Vec<(String, Directory)>, readers: Vec<String>, writers: Vec<String>) -> Self {
         VirtualDirectory {
             logic_path,
             children,
+            readers,
+            writers,
         }
+    }
+
+    pub fn can_read(&self, user: &str) -> bool {
+        self.readers.contains(&user.to_string()) || self.writers.contains(&user.to_string())
+    }
+
+    pub fn can_write(&self, user: &str) -> bool {
+        self.writers.contains(&user.to_string())
     }
 }
 
 impl Directory {
+    pub(crate) fn can_read(&self, user: &str) -> bool {
+        match self {
+            Directory::Real(r) => r.readers.contains(&user.to_string()) || r.writers.contains(&user.to_string()),
+            Directory::Virtual(v) => v.readers.contains(&user.to_string()) || v.writers.contains(&user.to_string()),
+            Directory::Root(_) => true, // Root is always readable to navigate? Or should we block root?
+        }
+    }
+
+    pub(crate) fn can_write(&self, user: &str) -> bool {
+        match self {
+            Directory::Real(r) => r.writers.contains(&user.to_string()),
+            Directory::Virtual(v) => v.writers.contains(&user.to_string()),
+            Directory::Root(_) => false,
+        }
+    }
+
     fn logic_path(&self) -> &str {
         match self {
             Directory::Real(r) => &r.logic_path,
@@ -124,9 +168,12 @@ impl Directory {
                         if path.is_dir() {
                             // 创建子目录的 Directory::Real
                             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                                // Inherit permissions from parent for Physical sub-directories
                                 sub_directories.push(Directory::Real(RealDirectory::new(
                                     r.logic_path.clone() + &name + "/",
                                     path,
+                                    r.readers.clone(),
+                                    r.writers.clone(),
                                 )));
                             }
                         } else {
@@ -192,7 +239,13 @@ impl Directory {
                 }
                 if new_path.exists() {
                     let logic_path = format!("{}{}/", r.logic_path, parts.join("/"));
-                    Some(Directory::Real(RealDirectory::new(logic_path, new_path)))
+                    // Inherit permissions from parent
+                    Some(Directory::Real(RealDirectory::new(
+                        logic_path, 
+                        new_path,
+                        r.readers.clone(),
+                        r.writers.clone(),
+                    )))
                 } else {
                     None
                 }
@@ -237,19 +290,37 @@ impl RootDirectory {
     ) -> Vec<(String, Directory)> {
         let mut children = Vec::new();
         for child in json_children {
+            // Validation: Check for intersection between readers and writers
+            for reader in &child.readers {
+                if child.writers.contains(reader) {
+                   panic!(
+                        "Configuration Error: User '{}' is listed in both readers and writers for directory '{}'", 
+                        reader, child.name
+                    );
+                }
+            }
+
             let dir = match &child.kind {
                 DirectoryKind::Real { real_path } => Directory::Real(RealDirectory::new(
                     format!("{}{}/", current_logic_path, child.name.clone()),
                     PathBuf::from(real_path),
+                    child.readers.clone(),
+                    child.writers.clone(),
                 )),
                 DirectoryKind::Virtual {
                     children: sub_children,
                 } => {
+                    let full_logic_path = format!("{}{}/", current_logic_path, child.name);
                     let sub_children = Self::build_children(
-                        &format!("{}{}/", current_logic_path, child.name),
+                        &full_logic_path,
                         sub_children,
                     );
-                    Directory::Virtual(VirtualDirectory::new(child.name.clone(), sub_children))
+                    Directory::Virtual(VirtualDirectory::new(
+                        full_logic_path, 
+                        sub_children,
+                        child.readers.clone(),
+                        child.writers.clone(),
+                    ))
                 }
             };
             children.push((child.name.clone(), dir));

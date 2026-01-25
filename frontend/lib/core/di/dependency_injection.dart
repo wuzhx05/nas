@@ -1,7 +1,9 @@
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:http/http.dart' as http;
+import '../services/security_service.dart';
 import '../../features/file_browser/data/datasources/file_browser_remote_datasource.dart';
+
 import '../../features/file_browser/data/repositories/file_browser_repository_impl.dart';
 import '../../features/file_browser/data/repositories/download_repository_impl.dart';
 import '../../features/file_browser/domain/repositories/file_browser_repository.dart';
@@ -33,7 +35,7 @@ class DependencyInjection {
       
       // HTTP客户端
       Provider<http.Client>(
-        create: (_) => http.Client(),
+        create: (_) => SecurityService.instance.getHttpClient(),
       ),
       
       // 仓储

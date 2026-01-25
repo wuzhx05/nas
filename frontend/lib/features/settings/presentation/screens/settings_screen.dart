@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:http/http.dart' as http;
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/services/security_service.dart';
 import '../providers/settings_provider.dart';
 
 /// 设置页面
@@ -87,6 +88,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 _buildServerConfigSection(),
                 const SizedBox(height: Numbers.largePadding),
+                _buildSecuritySection(),
+                const SizedBox(height: Numbers.largePadding),
                 _buildConnectionTestSection(),
                 const SizedBox(height: Numbers.largePadding),
                 _buildActionsSection(),
@@ -99,88 +102,205 @@ class _SettingsScreenState extends State<SettingsScreen> {
   
   /// 构建服务器配置部分
   Widget _buildServerConfigSection() {
+    return Consumer<SettingsProvider>(
+      builder: (context, provider, _) {
+      final isLocked = provider.hasIdentity;
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(Numbers.defaultPadding),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                Strings.serverConfiguration,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: Numbers.defaultPadding),
+              
+              // 服务器地址输入框
+              TextFormField(
+                controller: _serverAddressController,
+                readOnly: isLocked, // Lock if identity installed
+                decoration: InputDecoration(
+                  labelText: Strings.serverAddress,
+                  hintText: Strings.serverAddressHint,
+                  helperText: isLocked 
+                      ? "服务器地址已由身份证书锁定 (Server Locked by Identity)" 
+                      : Strings.serverAddressHelper,
+                  prefixIcon: const Icon(Icons.computer),
+                  border: const OutlineInputBorder(),
+                  filled: isLocked,
+                  fillColor: isLocked ? Colors.grey.withOpacity(0.1) : null,
+                ),
+                validator: (value) {
+                  return provider.validateServerAddress(value ?? '');
+                },
+                onChanged: (value) {
+                  provider.updateServerAddress(value);
+                },
+              ),
+              
+              const SizedBox(height: Numbers.defaultPadding),
+              
+              // 服务器端口输入框
+              TextFormField(
+                controller: _serverPortController,
+                readOnly: isLocked,
+                decoration: InputDecoration(
+                  labelText: Strings.serverPort,
+                  hintText: Strings.serverPortHint,
+                  helperText: isLocked 
+                      ? "端口已锁定 (Port Locked)" 
+                      : Strings.serverPortHelper,
+                  prefixIcon: const Icon(Icons.settings_ethernet),
+                  border: const OutlineInputBorder(),
+                  filled: isLocked,
+                  fillColor: isLocked ? Colors.grey.withOpacity(0.1) : null,
+                ),
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                ],
+                validator: (value) {
+                  return provider.validateServerPort(value ?? '');
+                },
+                onChanged: (value) {
+                  final port = int.tryParse(value);
+                  if (port != null) {
+                    provider.updateServerPort(port);
+                  }
+                },
+              ),
+              
+              const SizedBox(height: Numbers.defaultPadding),
+              
+              // 下载路径输入框
+              TextFormField(
+                controller: _downloadPathController,
+                decoration: const InputDecoration(
+                  labelText: Strings.downloadPath,
+                  hintText: Strings.downloadPathHint,
+                  helperText: Strings.downloadPathHelper,
+                  prefixIcon: Icon(Icons.folder),
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) {
+                  return provider.validateDownloadPath(value ?? '');
+                },
+                onChanged: (value) {
+                  provider.updateDownloadPath(value);
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+  
+  /// 构建连接测试部分
+  /// 构建安全配置部分
+  Widget _buildSecuritySection() {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(Numbers.defaultPadding),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              Strings.serverConfiguration,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: Numbers.defaultPadding),
-            
-            // 服务器地址输入框
-            TextFormField(
-              controller: _serverAddressController,
-              decoration: const InputDecoration(
-                labelText: Strings.serverAddress,
-                hintText: Strings.serverAddressHint,
-                helperText: Strings.serverAddressHelper,
-                prefixIcon: Icon(Icons.computer),
-                border: OutlineInputBorder(),
-              ),
-              validator: (value) {
-                final provider = context.read<SettingsProvider>();
-                return provider.validateServerAddress(value ?? '');
-              },
-              onChanged: (value) {
-                final provider = context.read<SettingsProvider>();
-                provider.updateServerAddress(value);
-              },
-            ),
-            
-            const SizedBox(height: Numbers.defaultPadding),
-            
-            // 服务器端口输入框
-            TextFormField(
-              controller: _serverPortController,
-              decoration: const InputDecoration(
-                labelText: Strings.serverPort,
-                hintText: Strings.serverPortHint,
-                helperText: Strings.serverPortHelper,
-                prefixIcon: Icon(Icons.settings_ethernet),
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
+            Row(
+              children: [
+                Icon(Icons.security, color: Theme.of(context).primaryColor),
+                const SizedBox(width: Numbers.smallPadding),
+                Text(
+                  "身份认证与安全 (Identity & Security)",
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ],
-              validator: (value) {
-                final provider = context.read<SettingsProvider>();
-                return provider.validateServerPort(value ?? '');
-              },
-              onChanged: (value) {
-                final port = int.tryParse(value);
-                if (port != null) {
-                  final provider = context.read<SettingsProvider>();
-                  provider.updateServerPort(port);
-                }
-              },
             ),
-            
-            const SizedBox(height: Numbers.defaultPadding),
-            
-            // 下载路径输入框
-            TextFormField(
-              controller: _downloadPathController,
-              decoration: const InputDecoration(
-                labelText: Strings.downloadPath,
-                hintText: Strings.downloadPathHint,
-                helperText: Strings.downloadPathHelper,
-                prefixIcon: Icon(Icons.folder),
-                border: OutlineInputBorder(),
-              ),
-              validator: (value) {
-                final provider = context.read<SettingsProvider>();
-                return provider.validateDownloadPath(value ?? '');
-              },
-              onChanged: (value) {
-                final provider = context.read<SettingsProvider>();
-                provider.updateDownloadPath(value);
+            const Divider(),
+            const SizedBox(height: Numbers.smallPadding),
+            Consumer<SettingsProvider>(
+              builder: (context, provider, _) {
+                if (provider.hasIdentity) {
+                  return Column(
+                    children: [
+                      const ListTile(
+                        leading: Icon(Icons.check_circle, color: Colors.green),
+                        title: Text("已安装身份证书"),
+                        subtitle: Text("mTLS 双向认证已激活，服务器配置已锁定"),
+                      ),
+                      const SizedBox(height: Numbers.smallPadding),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.delete_forever, color: Colors.red),
+                        label: const Text("移除身份 (删除证书)"),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red,
+                        ),
+                        onPressed: () async {
+                           final confirm = await showDialog<bool>(
+                             context: context,
+                             builder: (context) => AlertDialog(
+                               title: const Text("确认移除"),
+                               content: const Text("确定要移除当前身份认证信息吗？移除后您将失去访问权限，直到重新导入。"),
+                               actions: [
+                                 TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("取消")),
+                                 TextButton(onPressed: () => Navigator.pop(context, true), child: const Text("移除")),
+                               ],
+                             )
+                           );
+                           if (confirm == true) {
+                             await provider.clearIdentity();
+                           }
+                        },
+                      ),
+                    ],
+                  );
+                } else {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                       const Text("未安装身份证书，可能无法连接受保护的服务器。"),
+                       const SizedBox(height: Numbers.smallPadding),
+                       FilledButton.icon(
+                         icon: const Icon(Icons.file_upload),
+                         label: const Text("导入身份配置 (.nas-config)"),
+                         onPressed: () async {
+                           // Ask for password
+                           String password = "";
+                           final pwdParams = await showDialog<String>(
+                             context: context,
+                             builder: (context) { 
+                               String p = "";
+                               return AlertDialog(
+                                 title: const Text("请输入解密密码"),
+                                 content: TextField(
+                                   obscureText: true,
+                                   decoration: const InputDecoration(labelText: "配置文件密码"),
+                                   onChanged: (v) => p = v,
+                                 ),
+                                 actions: [
+                                   TextButton(onPressed: () => Navigator.pop(context, null), child: const Text("取消")),
+                                   TextButton(onPressed: () => Navigator.pop(context, p), child: const Text("解锁")),
+                                 ]
+                               );
+                             }
+                           );
+                           
+                           if (pwdParams != null && pwdParams.isNotEmpty) {
+                              try {
+                                await provider.importIdentity(pwdParams);
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("身份导入成功！服务器地址已自动配置。")));
+                              } catch(e) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("错误: $e"), backgroundColor: Colors.red));
+                              }
+                           }
+                         },
+                       ),
+                    ],
+                  );
+                }
               },
             ),
           ],
@@ -188,8 +308,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
-  
-  /// 构建连接测试部分
+
   Widget _buildConnectionTestSection() {
     return Consumer<SettingsProvider>(
       builder: (context, provider, child) {
@@ -338,11 +457,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final serverPort = int.tryParse(_serverPortController.text.trim()) ?? 80;
       
       // 构建健康检查URL
-      final scheme = serverPort == 443 ? 'https' : 'http';
+      final scheme = serverPort == 8443 ? 'https' : (serverPort == 443 ? 'https' : 'http');
       final url = Uri.parse('$scheme://$serverAddress:$serverPort/health');
       
       // 发送HTTP请求，设置超时时间
-      final response = await http.get(url).timeout(
+      // Use SecurityService client to support mTLS
+      final client = Provider.of<SettingsProvider>(context, listen: false).hasIdentity 
+          ? SecurityService.instance.getHttpClient() 
+          : http.Client();
+      
+      final response = await client.get(url).timeout(
         const Duration(seconds: 10),
         onTimeout: () {
           throw Exception('连接超时');
