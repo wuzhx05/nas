@@ -15,9 +15,9 @@ pub(crate) struct JsonChild {
     #[serde(flatten)]
     pub(crate) kind: DirectoryKind,
     #[serde(default)]
-    pub(crate) readers: Vec<String>,
+    pub(crate) readers: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) writers: Vec<String>,
+    pub(crate) writers: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -265,7 +265,7 @@ impl RootDirectory {
     pub fn new(json_file_path: &str) -> Self {
         let content = std::fs::read_to_string(json_file_path).expect("Failed to read JSON file");
         let json: JsonDirectory = serde_json::from_str(&content).expect("Failed to parse JSON");
-        let children = Self::build_children("/", &json.children);
+        let children = Self::build_children("/", &json.children, &[], &[]);
         RootDirectory { children }
     }
 
@@ -284,15 +284,58 @@ impl RootDirectory {
         Directory::Root(self.clone()).navigate(&parts)
     }
 
+const INHERIT_MARKER: &str = "<INHERIT>";
+
     fn build_children(
         current_logic_path: &str,
         json_children: &[JsonChild],
+        parent_readers: &[String],
+        parent_writers: &[String],
     ) -> Vec<(String, Directory)> {
         let mut children = Vec::new();
         for child in json_children {
+            // Determine readers and writers
+            let mut readers = match &child.readers {
+                Some(r) => {
+                    if r.contains(&Self::INHERIT_MARKER.to_string()) {
+                        let mut merged = parent_readers.to_vec();
+                        merged.extend(r.iter().filter(|&x| x != Self::INHERIT_MARKER).cloned());
+                        merged
+                    } else {
+                        r.clone()
+                    }
+                },
+                None => {
+                    log::warn!("Implicit reader inheritance for '{}'. Suggestion: Use '{}' explicitly.", child.name, Self::INHERIT_MARKER);
+                    parent_readers.to_vec()
+                },
+            };
+            
+            let mut writers = match &child.writers {
+                Some(w) => {
+                    if w.contains(&Self::INHERIT_MARKER.to_string()) {
+                        let mut merged = parent_writers.to_vec();
+                        merged.extend(w.iter().filter(|&x| x != Self::INHERIT_MARKER).cloned());
+                        merged
+                    } else {
+                        w.clone()
+                    }
+                },
+                None => {
+                    log::warn!("Implicit writer inheritance for '{}'. Suggestion: Use '{}' explicitly.", child.name, Self::INHERIT_MARKER);
+                    parent_writers.to_vec()
+                }
+            };
+
+            // Remove duplicates
+            readers.sort();
+            readers.dedup();
+            writers.sort();
+            writers.dedup();
+
             // Validation: Check for intersection between readers and writers
-            for reader in &child.readers {
-                if child.writers.contains(reader) {
+            for reader in &readers {
+                if writers.contains(reader) {
                    panic!(
                         "Configuration Error: User '{}' is listed in both readers and writers for directory '{}'", 
                         reader, child.name
@@ -304,8 +347,8 @@ impl RootDirectory {
                 DirectoryKind::Real { real_path } => Directory::Real(RealDirectory::new(
                     format!("{}{}/", current_logic_path, child.name.clone()),
                     PathBuf::from(real_path),
-                    child.readers.clone(),
-                    child.writers.clone(),
+                    readers.clone(),
+                    writers.clone(),
                 )),
                 DirectoryKind::Virtual {
                     children: sub_children,
@@ -314,15 +357,25 @@ impl RootDirectory {
                     let sub_children = Self::build_children(
                         &full_logic_path,
                         sub_children,
+                        &readers,
+                        &writers,
                     );
                     Directory::Virtual(VirtualDirectory::new(
                         full_logic_path, 
                         sub_children,
-                        child.readers.clone(),
-                        child.writers.clone(),
+                        readers.clone(),
+                        writers.clone(),
                     ))
                 }
             };
+            log::info!("Loaded directory: {}", dir.logic_path());
+            if !readers.is_empty() {
+                log::debug!("  Readers: {:?}", readers);
+            }
+            if !writers.is_empty() {
+                log::debug!("  Writers: {:?}", writers);
+            }
+
             children.push((child.name.clone(), dir));
         }
         children

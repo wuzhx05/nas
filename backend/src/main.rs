@@ -5,7 +5,6 @@ use actix_web::{
     HttpResponse, HttpServer, Result,
 };
 use actix_web::rt::net::TcpStream;
-// use tokio_rustls::server::TlsStream; // Replace with actix-tls to try and match types
 // use actix_tls::accept::TlsStream; // This is a type alias to tokio_rustls::server::TlsStream
 
 use chrono::Utc;
@@ -22,6 +21,47 @@ use x509_parser::prelude::*;
 
 mod directory;
 use directory::{Directory, FileItem, RootDirectory};
+use fern::colors::{Color, ColoredLevelConfig};
+
+fn setup_logger() -> Result<(), fern::InitError> {
+    let colors = ColoredLevelConfig::new()
+        .debug(Color::Magenta)
+        .info(Color::Green)
+        .warn(Color::Yellow)
+        .error(Color::Red);
+
+    let stdout_config = fern::Dispatch::new()
+        .format(move |out, message, record| {
+            out.finish(format_args!(
+                "{}[{}][{}] {}",
+                chrono::Local::now().format("[%Y-%m-%d %H:%M:%S]"),
+                record.target(),
+                colors.color(record.level()),
+                message
+            ))
+        })
+        .level(log::LevelFilter::Debug)
+        .chain(std::io::stdout());
+
+    let file_config = fern::Dispatch::new()
+        .format(|out, message, record| {
+            out.finish(format_args!(
+                "{}[{}][{}] {}",
+                chrono::Local::now().format("[%Y-%m-%d %H:%M:%S]"),
+                record.target(),
+                record.level(),
+                message
+            ))
+        })
+        .level(log::LevelFilter::Debug)
+        .chain(fern::log_file("server.log")?);
+
+    fern::Dispatch::new()
+        .chain(stdout_config)
+        .chain(file_config)
+        .apply()?;
+    Ok(())
+}
 
 // Helper functions for TLS
 fn load_certs(filename: &str) -> Vec<CertificateDer<'static>> {
@@ -71,22 +111,22 @@ fn on_connect(connection: &dyn Any, data: &mut Extensions) {
                     if let Ok((_, x509)) = X509Certificate::from_der(cert.as_ref()) {
                         if let Some(subject) = x509.subject().iter_common_name().next() {
                             if let Ok(cn_str) = subject.as_str() {
-                                println!("✅ Identity Verified: User=[{}]", cn_str);
+                                log::info!("Identity Verified: User=[{}]", cn_str);
                                 data.insert(AuthUser(cn_str.to_string()));
                             }
                         }
                     }
                 } else {
-                    println!("⚠️ TLS Handshake succeeded but no client certs found.");
+                    log::warn!("TLS Handshake succeeded but no client certs found.");
                 }
             } else {
-                println!("⚠️ TLS session has no peer certificates (Client Auth optional?)");
+                log::warn!("TLS session has no peer certificates (Client Auth optional?)");
             }
          }
     } else if conn_type_id == tcp_stream_id {
-        println!("⚠️ Received raw TcpStream - Handshake hasn't happened yet?!");
+        log::warn!("Received raw TcpStream - Handshake hasn't happened yet?!");
     } else {
-        println!("⚠️ Type Mismatch! \nGot TypeId: {:?}\nExpected TlsStream<TcpStream>: {:?}\nExpected TcpStream: {:?}", conn_type_id, tls_stream_id, tcp_stream_id);
+        log::error!("Type Mismatch! Got TypeId: {:?} Expected TlsStream<TcpStream>: {:?} Expected TcpStream: {:?}", conn_type_id, tls_stream_id, tcp_stream_id);
     }
 }
 
@@ -122,11 +162,11 @@ async fn download_file(
     let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
         auth_user.0.clone()
     } else {
-        println!("Access Denied: No mTLS identity found in connection data");
+        log::warn!("Access Denied: No mTLS identity found in connection data");
         return Err(actix_web::error::ErrorForbidden("Access Denied: No Valid Certificate Identity"));
     };
     
-    println!("Download request: {:?} by User: {}", query, user_cn);
+    log::info!("Download request: {:?} by User: {}", query, user_cn);
     
     let path = &query.path;
     
@@ -154,7 +194,7 @@ async fn download_file(
             // 创建NamedFile并设置为下载附件
             let named_file = NamedFile::open(full_path)
                 .map_err(|e| {
-                    eprintln!("Error opening file {}: {}", full_path.display(), e);
+                    log::error!("Error opening file {}: {}", full_path.display(), e);
                     actix_web::error::ErrorInternalServerError("Failed to open file")
                 })?
                 .set_content_disposition(header::ContentDisposition {
@@ -182,13 +222,13 @@ async fn browse_files(
     let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
         auth_user.0.clone()
     } else {
-        println!("Access Denied: No mTLS identity found in connection data");
+        log::warn!("Access Denied: No mTLS identity found in connection data");
         return Ok(HttpResponse::Forbidden().json(serde_json::json!({
             "error": "Access Denied: No Valid Certificate Identity"
         })));
     };
     
-    println!("Browse request: {:?} by User: {}", query, user_cn);
+    log::info!("Browse request: {:?} by User: {}", query, user_cn);
     let path = query.path.as_deref().unwrap_or("");
     
     // Root access check (if we assume root needs permission, checked here)
@@ -273,7 +313,7 @@ async fn main() -> std::io::Result<()> {
     // Install default crypto provider (Ring) to avoid panic
     rustls::crypto::ring::default_provider().install_default().ok();
 
-    env_logger::init();
+    setup_logger().ok();
 
     // 1. Load CA for Client Auth
     let mut root_store = RootCertStore::empty();
@@ -297,7 +337,7 @@ async fn main() -> std::io::Result<()> {
         .with_single_cert(certs, key)
         .expect("bad certificate/key");
 
-    println!("Starting mTLS server on 0.0.0.0:8443");
+    log::info!("Starting mTLS server on 0.0.0.0:8443");
 
     let app_state: web::Data<AppState> = web::Data::new(AppState {});
 
