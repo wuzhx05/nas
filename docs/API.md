@@ -6,8 +6,10 @@
 
 ### 服务器地址
 
-- **开发环境**: `http://localhost:8080`
+- **开发环境**: `https://localhost:8443`
 - **生产环境**: 根据实际部署地址配置
+
+> 注意：服务器默认启用 mTLS (双向 TLS 认证)，客户端必须提供有效的客户端证书才能建立连接。
 
 ### 通用响应格式
 
@@ -17,14 +19,23 @@
 ```json
 {
   "current_path": "...",
-  "items": [...]
+  "items": [
+      {
+          "name": "example.txt",
+          "is_directory": false,
+          "size": 1024,
+          "modified": "2023-01-01T12:00:00Z"
+      }
+  ]
 }
 ```
 
 **错误响应** (HTTP 4xx/5xx):
 ```json
 {
-  "error": "错误描述信息"
+  "error": "错误描述信息",
+  "user": "optional_user_cn",
+  "path": "optional_path"
 }
 ```
 
@@ -34,6 +45,7 @@
 |--------|------|
 | 200 | 请求成功 |
 | 400 | 请求参数错误 |
+| 403 | 权限不足 (证书无效或无权访问) |
 | 404 | 资源未找到 |
 | 500 | 服务器内部错误 |
 
@@ -48,6 +60,58 @@
 ```http
 GET /health
 ```
+
+**响应**
+
+```json
+{
+  "status": "healthy",
+  "timestamp": "2026-01-26T12:00:00+00:00"
+}
+```
+
+### 2. 浏览文件
+
+获取指定路径下的文件和目录列表。
+
+**请求**
+
+```http
+GET /api/browse?path=subdir/nested
+```
+
+- `path`: (可选) 相对路径，默认为根目录 `/`
+
+**响应**
+
+```json
+{
+  "current_path": "subdir/nested",
+  "parent_path": "subdir",
+  "items": [
+      {
+          "name": "file.txt",
+          "is_directory": false
+      }
+  ]
+}
+```
+
+### 3. 下载文件
+
+下载指定文件。浏览器通常会提示保存文件。
+
+**请求**
+
+```http
+GET /api/download?path=subdir/file.txt
+```
+
+**响应**
+
+- Header: `Content-Disposition: attachment; filename="file.txt"`
+- Body: 文件二进制流
+
 
 **响应**
 

@@ -2,6 +2,14 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json;
 use std::path::PathBuf;
+use once_cell::sync::Lazy;
+
+/// 全局根目录单例
+/// 
+/// 在应用启动时从 `directories.json` 加载目录结构。
+pub static ROOT_DIRECTORY: Lazy<RootDirectory> = Lazy::new(|| {
+    RootDirectory::new("directories.json")
+});
 
 #[derive(Deserialize)]
 pub(crate) struct JsonDirectory {
