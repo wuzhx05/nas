@@ -1,15 +1,24 @@
 use actix_cors::Cors;
 use actix_files::NamedFile;
-use actix_web::{http::header, middleware::Logger, web, App, HttpResponse, HttpServer, Result, HttpRequest};
+use actix_web::{
+    dev::Extensions, http::header, middleware::Logger, web, App, HttpMessage, HttpRequest,
+    HttpResponse, HttpServer, Result,
+};
+use actix_web::rt::net::TcpStream;
+// use tokio_rustls::server::TlsStream; // Replace with actix-tls to try and match types
+// use actix_tls::accept::TlsStream; // This is a type alias to tokio_rustls::server::TlsStream
+
 use chrono::Utc;
 use once_cell::sync::Lazy;
-use serde::{Deserialize, Serialize};
-use std::fs::File;
-use std::io::BufReader;
-use std::sync::Arc;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::RootCertStore;
+use serde::{Deserialize, Serialize};
+use std::any::Any;
+use std::fs::File;
+use std::io::BufReader;
+use std::sync::Arc;
+use x509_parser::prelude::*;
 
 mod directory;
 use directory::{Directory, FileItem, RootDirectory};
@@ -39,6 +48,48 @@ fn load_private_key(filename: &str) -> PrivateKeyDer<'static> {
     panic!("no keys found in {:?} (only supports PKCS8 or Sec1)", filename);
 }
 
+
+#[derive(Debug, Clone)]
+struct AuthUser(String);
+
+fn on_connect(connection: &dyn Any, data: &mut Extensions) {
+    use std::any::TypeId;
+    // use actix_tls::accept::TlsStream; // Import locally to valid check
+    use actix_tls::accept::rustls_0_23::TlsStream;
+
+    // Debugging Type Mismatch
+    let conn_type_id = connection.type_id();
+    let tls_stream_id = TypeId::of::<TlsStream<TcpStream>>();
+    let tcp_stream_id = TypeId::of::<TcpStream>();
+    
+    if conn_type_id == tls_stream_id {
+         // It IS the correct type, so downcast MUST succeed
+         if let Some(tls_stream) = connection.downcast_ref::<TlsStream<TcpStream>>() {
+            let (_, session) = tls_stream.get_ref();
+            if let Some(certs) = session.peer_certificates() {
+                if let Some(cert) = certs.first() {
+                    if let Ok((_, x509)) = X509Certificate::from_der(cert.as_ref()) {
+                        if let Some(subject) = x509.subject().iter_common_name().next() {
+                            if let Ok(cn_str) = subject.as_str() {
+                                println!("✅ Identity Verified: User=[{}]", cn_str);
+                                data.insert(AuthUser(cn_str.to_string()));
+                            }
+                        }
+                    }
+                } else {
+                    println!("⚠️ TLS Handshake succeeded but no client certs found.");
+                }
+            } else {
+                println!("⚠️ TLS session has no peer certificates (Client Auth optional?)");
+            }
+         }
+    } else if conn_type_id == tcp_stream_id {
+        println!("⚠️ Received raw TcpStream - Handshake hasn't happened yet?!");
+    } else {
+        println!("⚠️ Type Mismatch! \nGot TypeId: {:?}\nExpected TlsStream<TcpStream>: {:?}\nExpected TcpStream: {:?}", conn_type_id, tls_stream_id, tcp_stream_id);
+    }
+}
+
 // 全局根目录实例
 pub static ROOT_DIRECTORY: Lazy<RootDirectory> = Lazy::new(|| {
     RootDirectory::new("directories.json")
@@ -66,8 +117,14 @@ async fn download_file(
     query: web::Query<DownloadRequest>,
     _data: web::Data<AppState>,
 ) -> Result<NamedFile> {
-    // TODO: Extract CN
-    let user_cn = "admin";
+    
+    // Extract CN from connection data (populated by on_connect)
+    let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
+        auth_user.0.clone()
+    } else {
+        println!("Access Denied: No mTLS identity found in connection data");
+        return Err(actix_web::error::ErrorForbidden("Access Denied: No Valid Certificate Identity"));
+    };
     
     println!("Download request: {:?} by User: {}", query, user_cn);
     
@@ -77,7 +134,7 @@ async fn download_file(
     match ROOT_DIRECTORY.navigate(path) {
         Some(Directory::Real(real_dir)) => {
             // AUTHORIZATION CHECK
-            if !real_dir.can_read(user_cn) {
+            if !real_dir.can_read(&user_cn) {
                  return Err(actix_web::error::ErrorForbidden("Access Denied"));
             }
 
@@ -121,11 +178,15 @@ async fn browse_files(
     query: web::Query<BrowseRequest>,
     _data: web::Data<AppState>,
 ) -> Result<HttpResponse> {
-    // TODO: Extract CN from TLS connection
-    // Since actix-web 4 + rustls 0.23 integration is tricky for direct cert access without middleware,
-    // we will hardcode "admin" for verified connections (since only valid certs pass TLS handshake).
-    // In a production environment, you would use a middleware to extract the CN and put it in request extensions.
-    let user_cn = "admin"; 
+    // Extract CN from connection data
+    let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
+        auth_user.0.clone()
+    } else {
+        println!("Access Denied: No mTLS identity found in connection data");
+        return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Access Denied: No Valid Certificate Identity"
+        })));
+    };
     
     println!("Browse request: {:?} by User: {}", query, user_cn);
     let path = query.path.as_deref().unwrap_or("");
@@ -138,7 +199,7 @@ async fn browse_files(
     match ROOT_DIRECTORY.navigate(path) {
         Some(directory) => {
             // AUTHORIZATION CHECK
-            if !directory.can_read(user_cn) {
+            if !directory.can_read(&user_cn) {
                 return Ok(HttpResponse::Forbidden().json(serde_json::json!({
                     "error": "Access Denied",
                     "user": user_cn,
@@ -152,7 +213,7 @@ async fn browse_files(
             // This hides folders the user cannot see
             let visible_sub_directories: Vec<Directory> = sub_directories
                 .into_iter()
-                .filter(|d| d.can_read(user_cn))
+                .filter(|d| d.can_read(&user_cn))
                 .collect();
 
             // 将子目录转换为FileItem
@@ -209,6 +270,9 @@ pub struct AppState {}
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    // Install default crypto provider (Ring) to avoid panic
+    rustls::crypto::ring::default_provider().install_default().ok();
+
     env_logger::init();
 
     // 1. Load CA for Client Auth
@@ -251,6 +315,7 @@ async fn main() -> std::io::Result<()> {
             .route("/api/browse", web::get().to(browse_files))
             .route("/api/download", web::get().to(download_file))
     })
+    .on_connect(on_connect)
     .bind_rustls_0_23("0.0.0.0:8443", config)?
     .run()
     .await

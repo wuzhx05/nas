@@ -70,13 +70,14 @@ class MTLSClient extends http.BaseClient {
       final responseController = StreamController<List<int>>();
       final headerCompleter = Completer<http.StreamedResponse>();
       
+      // PER-REQUEST state for header parsing
+      final List<int> requestBuffer = [];
+
       final subscription = secureSocket.listen(
         (data) {
            if (!headerCompleter.isCompleted) {
-             // This is a naive implementation assuming headers arrive in the first chunk(s)
-             // or relatively quickly. A robust parser handles split headers.
-             // For this MVP, we accumulate until we see double CRLF.
-             _handleInitialData(data, headerCompleter, responseController, secureSocket!);
+             // Accumulate data for headers
+             _handleInitialDataPerRequest(data, requestBuffer, headerCompleter, responseController);
            } else {
              responseController.add(data);
            }
@@ -105,21 +106,20 @@ class MTLSClient extends http.BaseClient {
     }
   }
 
-  // State for header parsing
-  final List<int> _buffer = [];
+  // Moved _buffer to local scope (requestBuffer) to fix state reuse bug
   
-  void _handleInitialData(
+  void _handleInitialDataPerRequest(
       List<int> data, 
+      List<int> buffer,
       Completer<http.StreamedResponse> completer,
-      StreamController<List<int>> responseStream,
-      SecureSocket socket // Passed to attach to response.onClose? No, StreamedResponse handles stream.
+      StreamController<List<int>> responseStream
   ) {
-    _buffer.addAll(data);
+    buffer.addAll(data);
     
     // Check for \r\n\r\n (13, 10, 13, 10)
     int headerEnd = -1;
-    for (int i = 0; i < _buffer.length - 3; i++) {
-        if (_buffer[i] == 13 && _buffer[i+1] == 10 && _buffer[i+2] == 13 && _buffer[i+3] == 10) {
+    for (int i = 0; i < buffer.length - 3; i++) {
+        if (buffer[i] == 13 && buffer[i+1] == 10 && buffer[i+2] == 13 && buffer[i+3] == 10) {
             headerEnd = i;
             break;
         }
@@ -127,8 +127,8 @@ class MTLSClient extends http.BaseClient {
     
     if (headerEnd != -1) {
         // Found headers
-        final headerBytes = _buffer.sublist(0, headerEnd);
-        final bodyBytes = _buffer.sublist(headerEnd + 4);
+        final headerBytes = buffer.sublist(0, headerEnd);
+        final bodyBytes = buffer.sublist(headerEnd + 4);
         
         final headerString = utf8.decode(headerBytes, allowMalformed: true);
         final lines = headerString.split('\r\n');
@@ -167,7 +167,7 @@ class MTLSClient extends http.BaseClient {
     } else {
         // Headers not fully received yet, wait for next chunk
         // Warning: Infinite buffer growth potential if malicious server
-        if (_buffer.length > 64 * 1024) { // 64KB Max Header
+        if (buffer.length > 64 * 1024) { // 64KB Max Header
              completer.completeError(Exception("Headers too large"));
              // socket.destroy();
         }
