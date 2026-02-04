@@ -13,6 +13,10 @@ class NotificationService {
   bool _isInitialized = false;
 
   Future<void> initialize() async {
+    if (!Platform.isAndroid) {
+      _isInitialized = true;
+      return;
+    }
     if (_isInitialized) return;
 
     if (Platform.isAndroid) {
@@ -43,6 +47,7 @@ class NotificationService {
     required int progress,
     required int maxProgress,
   }) async {
+    if (!Platform.isAndroid) return;
     final AndroidNotificationDetails androidPlatformChannelSpecifics =
         AndroidNotificationDetails(
       'download_channel',
@@ -74,6 +79,7 @@ class NotificationService {
     required String body,
     required String filePath,
   }) async {
+    if (!Platform.isAndroid) return;
     final AndroidNotificationDetails androidPlatformChannelSpecifics =
         AndroidNotificationDetails(
       'download_channel_completed',
@@ -98,6 +104,7 @@ class NotificationService {
   }
 
   Future<void> cancelNotification(int id) async {
+    if (!Platform.isAndroid) return;
     await flutterLocalNotificationsPlugin.cancel(id);
   }
 }

@@ -18,10 +18,22 @@ class FileItemWidget extends StatelessWidget {
   
   /// 长按回调
   final VoidCallback? onLongPress;
-  
+
   /// 是否显示详细信息
   final bool showDetails;
   
+  /// 是否选中
+  final bool isSelected;
+
+  /// 选择模式状态
+  final bool isSelectionMode;
+
+  /// 选择回调
+  final ValueChanged<bool?>? onSelected;
+
+  /// 更多操作回调
+  final VoidCallback? onMoreTap;
+
   /// 创建文件项组件
   const FileItemWidget({
     super.key,
@@ -29,7 +41,11 @@ class FileItemWidget extends StatelessWidget {
     this.onTap,
     this.onDoubleTap,
     this.onLongPress,
+    this.onMoreTap,
     this.showDetails = true,
+    this.isSelected = false,
+    this.isSelectionMode = false,
+    this.onSelected,
   });
   
   @override
@@ -41,15 +57,26 @@ class FileItemWidget extends StatelessWidget {
         horizontal: Numbers.smallPadding,
         vertical: 2,
       ),
+      color: isSelected ? theme.colorScheme.secondaryContainer : null,
       child: InkWell(
-        onTap: onTap,
-        onDoubleTap: onDoubleTap,
+        onTap: isSelectionMode ? () => onSelected?.call(!isSelected) : onTap,
+        onDoubleTap: isSelectionMode ? null : onDoubleTap,
         onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(Numbers.defaultBorderRadius),
         child: Padding(
           padding: const EdgeInsets.all(Numbers.defaultPadding),
           child: Row(
             children: [
+              // 选框 (如果处于选择模式)
+              if (isSelectionMode)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8.0),
+                  child: Checkbox(
+                    value: isSelected,
+                    onChanged: onSelected,
+                  ),
+                ),
+
               // 文件图标
               _buildIcon(theme),
               
@@ -59,9 +86,16 @@ class FileItemWidget extends StatelessWidget {
               Expanded(
                 child: _buildFileInfo(theme),
               ),
+
+              // 更多菜单按钮 (替代原长按功能)
+              if (!isSelectionMode)
+                 IconButton(
+                     icon: const Icon(Icons.more_vert),
+                     onPressed: onMoreTap, // 使用专门的更多操作回调
+                 ),
               
               // 修改时间（如果有且需要显示详细信息）
-              if (showDetails && item.modifiedTime != null)
+              if (showDetails && item.modifiedTime != null && isSelectionMode) // 仅选择模式不显示时间，或调整布局
                 _buildModifiedTime(theme),
             ],
           ),

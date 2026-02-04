@@ -98,16 +98,44 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
   
   /// 构建应用栏
   PreferredSizeWidget _buildAppBar() {
-    return AppBar(
-      title: const Text(Strings.fileBrowser),
-      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-      foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-      actions: [
-        Consumer<FileBrowserProvider>(
+    // 监听 Provider 以切换 AppBar 模式
+    return PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: Consumer<FileBrowserProvider>(
           builder: (context, provider, child) {
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+            if (provider.isSelectionMode) {
+                return AppBar(
+                    leading: IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => provider.clearSelection(),
+                    ),
+                    title: Text('已选择 ${provider.selectedPaths.length} 项'),
+                    actions: [
+                        IconButton(
+                            icon: const Icon(Icons.select_all),
+                            tooltip: '全选',
+                            onPressed: () => provider.selectAll(),
+                        ),
+                        IconButton(
+                            icon: const Icon(Icons.download),
+                            tooltip: '下载选中',
+                            onPressed: () {
+                                _downloadSelectedFiles(provider);
+                            },
+                        ),
+                    ],
+                    backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+                );
+            }
+            
+            return AppBar(
+              title: const Text(Strings.fileBrowser),
+              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+              foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+              actions: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                 // 连接状态指示器
                 ConnectionStatusIndicator(
                   isConnected: provider.isServerConnected,
@@ -153,10 +181,11 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                 
                 const SizedBox(width: Numbers.smallPadding),
               ],
+            )
+            ],
             );
           },
         ),
-      ],
     );
   }
   
@@ -248,9 +277,15 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
       itemCount: provider.items.length,
       itemBuilder: (context, index) {
         final item = provider.items[index];
+        final isSelected = provider.selectedPaths.contains(item.path);
         
         return FileItemWidget(
           item: item,
+          isSelected: isSelected,
+          isSelectionMode: provider.isSelectionMode,
+          onSelected: (val) {
+             provider.toggleSelection(item.path);
+          },
           onDoubleTap: item.isDirectory
               ? () {
                   if (kDebugMode) {
@@ -260,13 +295,21 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                 }
               : null,
           onTap: () {
-            // 这里可以添加单击事件处理
-            // 例如：选中文件、显示详细信息等
+            // 如果在选择模式，单击也是切换选择
+            if (provider.isSelectionMode) {
+                provider.toggleSelection(item.path);
+            } else {
+                // 原有的单击逻辑，暂无
+            }
+          },
+          onMoreTap: () {
+             _showItemContextMenu(context, item);
           },
           onLongPress: () {
-            // 这里可以添加长按事件处理
-            // 例如：显示上下文菜单、多选模式等
-            _showItemContextMenu(context, item);
+            // 进入选择模式并选中当前项
+            if (!provider.isSelectionMode) {
+                provider.toggleSelection(item.path);
+            }
           },
         );
       },
@@ -388,7 +431,11 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
     
     try {
       // 开始下载任务 (后台运行)
-      await downloadProvider.startDownload(item.path, fileName: item.name);
+      if (item.isDirectory) {
+          await downloadProvider.downloadDirectory(item.path, folderName: item.name);
+      } else {
+          await downloadProvider.startDownload(item.path, fileName: item.name);
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -399,5 +446,44 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
         );
       }
     }
+  }
+
+  Future<void> _downloadSelectedFiles(FileBrowserProvider provider) async {
+      final selectedPaths = provider.selectedPaths;
+      if (selectedPaths.isEmpty) return;
+      
+      final downloadProvider = context.read<DownloadProvider>();
+      final itemsToDownload = provider.items.where((i) => selectedPaths.contains(i.path)).toList();
+      
+      // Clear selection mode
+      provider.clearSelection();
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text('开始下载 ${itemsToDownload.length} 个任务'),
+                action: SnackBarAction(
+                    label: '查看',
+                    onPressed: () {
+                        Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const DownloadListScreen())
+                        );
+                    },
+                ),
+            )
+        );
+      }
+      
+      for (var item in itemsToDownload) {
+          try {
+             if (item.isDirectory) {
+                 await downloadProvider.downloadDirectory(item.path, folderName: item.name);
+             } else {
+                 await downloadProvider.startDownload(item.path, fileName: item.name);
+             } 
+          } catch(e) {
+              print("Error starting batch download for ${item.name}: $e");
+          }
+      }
   }
 }

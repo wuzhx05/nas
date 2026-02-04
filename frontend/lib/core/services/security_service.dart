@@ -33,6 +33,15 @@ class SecurityService {
   
   bool get isConfigured => _isConfigured;
 
+  /// Retrieve raw certificate data (for Isolate usage)
+  Future<Map<String, String?>> getCertificates() async {
+    return {
+      'ca': await _storage.read(key: _kCaCert),
+      'cert': await _storage.read(key: _kClientCert),
+      'key': await _storage.read(key: _kClientKey),
+    };
+  }
+
   // Keys for persistent storage
   static const _kCaCert = 'ca_cert';
   static const _kClientCert = 'client_cert';

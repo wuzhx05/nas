@@ -18,6 +18,14 @@ class FileBrowserProvider with ChangeNotifier {
   
   /// 当前文件列表
   List<FileItemEntity> _items = [];
+
+  /// 选中的文件路径集合
+  final Set<String> _selectedPaths = {};
+  
+  /// 是否处于选择模式
+  bool get isSelectionMode => _selectedPaths.isNotEmpty;
+  
+  Set<String> get selectedPaths => _selectedPaths;
   
   /// 当前路径
   String _currentPath = '';
@@ -97,11 +105,41 @@ class FileBrowserProvider with ChangeNotifier {
   /// 
   /// [path] 要浏览的路径，null表示根目录
   Future<void> browseDirectory({String? path}) async {
+    // 切换目录时清空选择
+    if (_selectedPaths.isNotEmpty) {
+      _selectedPaths.clear();
+      // notifyListeners(); // _performOperation calls setLoading which notifies
+    }
+    
     await _performOperation(() async {
       final response = await browseFilesUseCase.call(path: path);
       _updateFromResponse(response);
       _isServerConnected = true;
     });
+  }
+
+  /// 切换文件选择状态
+  void toggleSelection(String path) {
+    if (_selectedPaths.contains(path)) {
+      _selectedPaths.remove(path);
+    } else {
+      _selectedPaths.add(path);
+    }
+    notifyListeners();
+  }
+
+  /// 选中所有文件
+  void selectAll() {
+    for (var item in _items) {
+      _selectedPaths.add(item.path);
+    }
+    notifyListeners();
+  }
+
+  /// 清除所有选择
+  void clearSelection() {
+    _selectedPaths.clear();
+    notifyListeners();
   }
   
   /// 导航到指定目录

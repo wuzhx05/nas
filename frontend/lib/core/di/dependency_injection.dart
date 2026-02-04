@@ -74,15 +74,18 @@ class DependencyInjection {
         },
       ),
       
-      ChangeNotifierProxyProvider<DownloadFileUseCase, DownloadProvider>(
-        create: (_) => DownloadProvider(
-          downloadFileUseCase: DownloadFileUseCase(
-            repository: DownloadRepositoryImpl(httpClient: http.Client()),
-          ),
+      ChangeNotifierProxyProvider2<DownloadFileUseCase, BrowseFilesUseCase, DownloadProvider>(
+        create: (context) => DownloadProvider(
+          downloadFileUseCase: Provider.of<DownloadFileUseCase>(context, listen: false),
+          browseFilesUseCase: Provider.of<BrowseFilesUseCase>(context, listen: false),
         ),
-        update: (_, downloadFileUseCase, previous) {
-          final provider = previous ?? DownloadProvider(downloadFileUseCase: downloadFileUseCase);
+        update: (_, downloadFileUseCase, browseFilesUseCase, previous) {
+          final provider = previous ?? DownloadProvider(
+            downloadFileUseCase: downloadFileUseCase,
+            browseFilesUseCase: browseFilesUseCase,
+          );
           provider.downloadFileUseCase = downloadFileUseCase;
+          provider.browseFilesUseCase = browseFilesUseCase;
           return provider;
         },
       ),

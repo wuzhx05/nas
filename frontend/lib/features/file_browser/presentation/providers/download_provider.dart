@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
@@ -11,20 +14,30 @@ import '../../../../config/app_config.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/services/security_service.dart';
 import '../../domain/entities/download_task.dart';
+import '../../domain/usecases/browse_files_usecase.dart';
 import '../../domain/usecases/download_file_usecase.dart';
 
 class DownloadProvider with ChangeNotifier {
-  late DownloadFileUseCase downloadFileUseCase; // Keep for legacy or url gen
+  late DownloadFileUseCase downloadFileUseCase;
+  late BrowseFilesUseCase browseFilesUseCase;
+  
   final NotificationService _notificationService = NotificationService();
   final Dio _dio = Dio();
 
   List<DownloadTask> _tasks = [];
   List<DownloadTask> get tasks => _tasks;
 
-  // Track cancel tokens for active downloads
+  // Track cancel tokens for active downloads (Legacy/Main thread)
   final Map<String, CancelToken> _cancelTokens = {};
+  
+  // Track active isolates
+  final Map<String, Isolate> _activeIsolates = {};
+  final Map<String, SendPort> _isolateSendPorts = {};
 
-  DownloadProvider({required this.downloadFileUseCase}) {
+  DownloadProvider({
+      required this.downloadFileUseCase,
+      required this.browseFilesUseCase,
+  }) {
     _initDio();
     _notificationService.initialize();
   }
@@ -45,9 +58,6 @@ class DownloadProvider with ChangeNotifier {
     // Determine download path
     Directory? downloadDir;
     if (Platform.isAndroid) {
-       // Using public download folder requires permissions usually, 
-       // but getExternalStorageDirectory is scoped. 
-       // Try generic path or fallback to app docs.
        downloadDir = Directory('/storage/emulated/0/Download');
        if (!downloadDir.existsSync()) {
           downloadDir = await getExternalStorageDirectory();
@@ -61,9 +71,6 @@ class DownloadProvider with ChangeNotifier {
     String finalSavePath = p.join(downloadDir!.path, finalName);
     int counter = 1;
     while (File(finalSavePath).existsSync()) {
-      // If file exists, check if we have a task for it
-      // But actually, we want to download a NEW copy as per request (if conflict)
-      // Or if it's unrelated file. 
       final extension = p.extension(initialName);
       final rawName = p.basenameWithoutExtension(initialName);
       finalName = '$rawName ($counter)$extension';
@@ -85,11 +92,70 @@ class DownloadProvider with ChangeNotifier {
     _executeDownload(task);
   }
 
+  /// Recursively download a directory
+  Future<void> downloadDirectory(String remoteFolderPath, {String? folderName}) async {
+      final name = folderName ?? p.basename(remoteFolderPath);
+      
+      // Determine base download path (same as single file)
+      Directory? downloadDir;
+      if (Platform.isAndroid) {
+         downloadDir = Directory('/storage/emulated/0/Download');
+         if (!downloadDir.existsSync()) {
+            downloadDir = await getExternalStorageDirectory();
+         }
+      } else {
+         downloadDir = await getApplicationDocumentsDirectory();
+      }
+
+      // Create local folder
+      final localFolderPath = p.join(downloadDir!.path, name);
+      final localDir = Directory(localFolderPath);
+      if (!localDir.existsSync()) {
+          try {
+             localDir.createSync(recursive: true);
+          } catch (e) {
+             print("Error creating directory $localFolderPath: $e");
+          }
+      }
+      
+      await _downloadDirectoryRecursive(remoteFolderPath, localFolderPath);
+  }
+
+  Future<void> _downloadDirectoryRecursive(String remotePath, String localPath) async {
+       try {
+           final response = await browseFilesUseCase.call(path: remotePath);
+           
+           for (var item in response.items) {
+               if (item.isDirectory) {
+                   final nextLocalPath = p.join(localPath, item.name);
+                   Directory(nextLocalPath).createSync();
+                   if (kDebugMode) print("Created folder: $nextLocalPath");
+                   await _downloadDirectoryRecursive(item.path, nextLocalPath);
+               } else {
+                   final url = downloadFileUseCase.getDownloadUrl(item.path);
+                   final savePath = p.join(localPath, item.name);
+                   
+                   final task = DownloadTask.create(
+                      fileName: p.relative(savePath, from: p.dirname(localPath)), 
+                      url: url,
+                      savePath: savePath,
+                   );
+                   
+                   _tasks.insert(0, task);
+                   notifyListeners(); 
+                   
+                   _executeDownload(task); 
+                   
+                   await Future.delayed(const Duration(milliseconds: 50));
+               }
+           }
+       } catch (e) {
+           print("Error browsing directory for download: $e");
+       }
+  }
+
   Future<void> _executeDownload(DownloadTask task) async {
-    // 2. Use .part file for In-Progress download
     final partPath = '${task.savePath}.part';
-    
-    // Check if .part file exists for Resume support (Range header)
     int startByte = 0;
     try {
       final file = File(partPath);
@@ -98,153 +164,69 @@ class DownloadProvider with ChangeNotifier {
       }
     } catch (_) {}
 
-    // Update status
     task.status = DownloadStatus.downloading;
     task.receivedBytes = startByte;
     notifyListeners();
 
-    final cancelToken = CancelToken();
-    _cancelTokens[task.id] = cancelToken;
+    final certs = await SecurityService.instance.getCertificates();
+
+    final receivePort = ReceivePort();
+    
+    final isolateArgs = DownloadWorkerArgs(
+      sendPort: receivePort.sendPort,
+      url: task.url,
+      savePath: task.savePath,
+      startByte: startByte,
+      certs: certs,
+    );
 
     try {
-      if (kDebugMode) {
-        print('Starting download: ${task.url}, Range: bytes=$startByte-');
-      }
+      final isolate = await Isolate.spawn(_downloadWorker, isolateArgs);
+      _activeIsolates[task.id] = isolate;
 
-      // Use lower-level get with stream response to manually handle file append
-      final response = await _dio.get<ResponseBody>(
-        task.url,
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.stream,
-          headers: {
-            'Range': 'bytes=$startByte-',
-          },
-        ),
-      );
-      
-      // Calculate Total Bytes
-      int totalBytes = -1;
-      // Content-Length usually gives the size of the *chunk* in a 206 response
-      final contentLengthStr = response.headers.value(HttpHeaders.contentLengthHeader);
-      if (contentLengthStr != null) {
-          final chunkLength = int.tryParse(contentLengthStr) ?? -1;
-          if (chunkLength != -1) {
-              totalBytes = startByte + chunkLength;
-          }
-      }
-      
-      // Try verify with Content-Range "bytes start-end/total"
-      final contentRange = response.headers.value(HttpHeaders.contentRangeHeader);
-      if (contentRange != null) {
-          // Format: bytes 0-100/200
-          final parts = contentRange.split('/');
-          if (parts.length == 2 && parts[1] != '*') {
-              totalBytes = int.tryParse(parts[1]) ?? totalBytes;
-          }
-      }
-      
-      task.totalBytes = totalBytes;
-
-      // Handle file writing manually
-      final file = File(partPath);
-      IOSink sink;
-      
-      // Check if server respected the range
-      if (response.statusCode == 206) {
-          // Server verified partial content, append to existing
-          sink = file.openWrite(mode: FileMode.append);
-      } else {
-          // Server returned 200 (or other), ignoring range. 
-          // We must overwrite from scratch.
-          startByte = 0;
-          task.receivedBytes = 0;
-          sink = file.openWrite(mode: FileMode.write);
-      }
-
-      // Pipe stream
-      final stream = response.data!.stream;
-      int lastUpdateTimestamp = 0;
-
-      await stream.listen(
-        (Uint8List chunk) {
-          sink.add(chunk);
-          task.receivedBytes += chunk.length;
+      await for (final message in receivePort) {
+        if (message is SendPort) {
+          _isolateSendPorts[task.id] = message;
+        } else if (message is Map) {
+          final type = message['type'];
           
-          // Throttling UI/Notification updates
-          final now = DateTime.now().millisecondsSinceEpoch;
-          if (now - lastUpdateTimestamp > 500) { // 500ms throttle
-              lastUpdateTimestamp = now;
-              _updateNotification(task);
-              notifyListeners();
-          }
-        },
-        onDone: () async {
-          await sink.flush();
-          await sink.close();
-        },
-        onError: (e) async {
-           await sink.close();
-           throw e; 
-        },
-        cancelOnError: true,
-      ).asFuture();
+          if (type == 'progress') {
+             task.receivedBytes = message['received'];
+             task.totalBytes = message['total'];
+             _updateNotification(task);
+             notifyListeners();
+          } else if (type == 'done') {
+             task.status = DownloadStatus.completed;
+             if (task.totalBytes > 0) task.receivedBytes = task.totalBytes;
+             
+             _cleanupIsolate(task.id);
+             receivePort.close();
 
-      // Complete
-      task.status = DownloadStatus.completed;
-      if (task.totalBytes != -1 && task.receivedBytes >= task.totalBytes) {
-         task.receivedBytes = task.totalBytes; 
-      }
-      
-      // 3. Rename .part to final name
-      try {
-        final partFile = File(partPath);
-        if (partFile.existsSync()) {
-          // Double check if target exists (in case user created it while we were downloading)
-          // Ideally we should handle it, but for now overwrite or fail. 
-          // Since we reserved the name at start, unlikely, but possible.
-          // Let's just rename (overwrite).
-          // Wait, overwrite? On Windows rename might fail if exists.
-          final targetFile = File(task.savePath);
-          if (targetFile.existsSync()) {
-              targetFile.deleteSync();
+             // Notification
+             try {
+                await _notificationService.cancelNotification(task.taskId.hashCode);
+                if (Platform.isAndroid) await Future.delayed(const Duration(milliseconds: 100));
+                await _notificationService.showCompletionNotification(
+                  id: task.taskId.hashCode,
+                  title: '下载完成',
+                  body: task.fileName,
+                  filePath: task.savePath,
+                );
+             } catch (_) {}
+             notifyListeners();
+             break;
+          } else if (type == 'error') {
+             throw Exception(message['message']);
           }
-          partFile.renameSync(task.savePath);
         }
-      } catch (e) {
-         print("Error renaming part file: $e");
-         task.status = DownloadStatus.failed;
-         task.errorMessage = "Failed to finalize file: $e";
       }
-
-      _cancelTokens.remove(task.id);
-      
-      _notificationService.showCompletionNotification(
-        id: task.taskId.hashCode,
-        title: '下载完成',
-        body: task.fileName,
-        filePath: task.savePath,
-      );
-      
-      notifyListeners();
-
     } catch (e) {
-      if (CancelToken.isCancel(e as dynamic)) {
-        // Paused or Canceled
-        // If we treat "Pause" as canceling the request but keeping the file
-        if (task.status != DownloadStatus.paused) {
-           task.status = DownloadStatus.canceled;
-        }
-      } else {
-        task.status = DownloadStatus.failed;
-        task.errorMessage = e.toString();
-        if (kDebugMode) {
-           print("Download Error: $e");
-        }
-      }
-      _cancelTokens.remove(task.id);
-      _notificationService.cancelNotification(task.taskId.hashCode);
-      notifyListeners();
+       _cleanupIsolate(task.id);
+       if (task.status != DownloadStatus.canceled && task.status != DownloadStatus.paused) {
+         task.status = DownloadStatus.failed;
+         task.errorMessage = e.toString();
+         notifyListeners();
+       }
     }
   }
 
@@ -252,7 +234,10 @@ class DownloadProvider with ChangeNotifier {
     final task = _tasks.firstWhere((t) => t.id == id);
     if (task.status == DownloadStatus.downloading) {
       task.status = DownloadStatus.paused;
-      _cancelTokens[id]?.cancel(); // This triggers the catch block above
+      if (_isolateSendPorts.containsKey(id)) {
+          _isolateSendPorts[id]!.send('cancel');
+      }
+      _cleanupIsolate(id);
       _notificationService.cancelNotification(task.taskId.hashCode);
       notifyListeners();
     }
@@ -260,7 +245,6 @@ class DownloadProvider with ChangeNotifier {
 
   void resumeTask(String id) {
     final task = _tasks.firstWhere((t) => t.id == id);
-    // Allow retrying canceled tasks too
     if (task.status == DownloadStatus.paused || 
         task.status == DownloadStatus.failed || 
         task.status == DownloadStatus.canceled) {
@@ -272,7 +256,10 @@ class DownloadProvider with ChangeNotifier {
     final task = _tasks.firstWhere((t) => t.id == id);
     if (task.status == DownloadStatus.downloading) {
       task.status = DownloadStatus.canceled;
-      _cancelTokens[id]?.cancel();
+      if (_isolateSendPorts.containsKey(id)) {
+          _isolateSendPorts[id]!.send('cancel');
+      }
+      _cleanupIsolate(id);
     } else {
       task.status = DownloadStatus.canceled;
     }
@@ -285,9 +272,7 @@ class DownloadProvider with ChangeNotifier {
       cancelTask(id);
       _tasks.removeWhere((t) => t.id == id);
       try {
-        final f = File(_tasks.firstWhere((t) => t.id == id).savePath); // Wait, removed already
-        // Ignore deletion for remove from list logic, usually user wants to keep file if completed?
-        // User request: Cancel download. If removing from list... let's just remove from list.
+        final f = File(_tasks.firstWhere((t) => t.id == id).savePath);
       } catch(_) {}
       notifyListeners();
   }
@@ -300,7 +285,8 @@ class DownloadProvider with ChangeNotifier {
   }
 
   Future<void> _updateNotification(DownloadTask task) async {
-    // Only update if downloading
+    if (Platform.isWindows) return;
+
     if (task.status != DownloadStatus.downloading) return;
     
     int progress = 0;
@@ -309,48 +295,31 @@ class DownloadProvider with ChangeNotifier {
     }
 
     await _notificationService.showProgressNotification(
-      id: task.taskId.hashCode, // Use hashcode of uuid string as int id
+      id: task.taskId.hashCode,
       title: '正在下载: ${task.fileName}',
       body: '$progress% - ${_formatBytes(task.receivedBytes)} / ${_formatBytes(task.totalBytes)}',
       progress: progress,
       maxProgress: 100,
-    );
+    ).catchError((e) {
+         if (kDebugMode) print("Notification update error: $e");
+    });
   }
   
   String _formatBytes(int bytes) {
     if (bytes <= 0) return "0 B";
     const suffixes = ["B", "KB", "MB", "GB", "TB"];
-    var i = (bytes > 0) ? (bytes.toString().length - 1) ~/ 3 : 0; 
-    
-    int i2 = 0;
-    double d = bytes.toDouble();
-    while (d >= 1024 && i2 < suffixes.length - 1) {
-        d /= 1024;
-        i2++;
-    }
-    return '${d.toStringAsFixed(1)} ${suffixes[i2]}';
-  }
-  
-  // Checkbox Logic
-  void toggleItemChecked(String id) {
-      final task = _tasks.firstWhere((t) => t.id == id);
-      task.isChecked = !task.isChecked;
-      notifyListeners();
-  }
-  
-  void toggleAllChecked(bool? value) {
-      if (value == null) return;
-      for (var task in _tasks) {
-          task.isChecked = value;
-      }
-      notifyListeners();
+    if (bytes < 1024) return "$bytes B";
+    if (bytes < 1024 * 1024) return "${(bytes / 1024).toStringAsFixed(1)} KB";
+    if (bytes < 1024 * 1024 * 1024) return "${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB";
+    return "${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB";
   }
 
-  void pauseCheckedTasks() {
-      final toPause = _tasks.where((t) => t.isChecked && t.status == DownloadStatus.downloading).map((t) => t.id).toList();
-      for (var id in toPause) {
-          pauseTask(id);
-      }
+  void _cleanupIsolate(String taskId) {
+    if (_activeIsolates.containsKey(taskId)) {
+      _activeIsolates[taskId]!.kill();
+      _activeIsolates.remove(taskId);
+      _isolateSendPorts.remove(taskId);
+    }
   }
 
   void resumeCheckedTasks() {
@@ -368,10 +337,161 @@ class DownloadProvider with ChangeNotifier {
   }
 
   void deleteCheckedTasks() {
-      // Collect IDs first to avoid concurrent modification
       final toRemove = _tasks.where((t) => t.isChecked).map((t) => t.id).toList();
       for (var id in toRemove) {
           removeTask(id);
       }
+  }
+
+  void toggleItemChecked(String id) {
+    final index = _tasks.indexWhere((t) => t.id == id);
+    if (index != -1) {
+      _tasks[index].isChecked = !_tasks[index].isChecked;
+      notifyListeners();
+    }
+  }
+
+  void toggleAllChecked(bool value) {
+    for (var task in _tasks) {
+      task.isChecked = value;
+    }
+    notifyListeners();
+  }
+
+  void pauseCheckedTasks() {
+    final toPause = _tasks.where((t) => t.isChecked && t.status == DownloadStatus.downloading).map((t) => t.id).toList();
+    for (var id in toPause) {
+      pauseTask(id);
+    }
+  }
+}
+
+class DownloadWorkerArgs {
+  final SendPort sendPort;
+  final String url;
+  final String savePath;
+  final int startByte;
+  final Map<String, String?> certs;
+
+  DownloadWorkerArgs({
+    required this.sendPort,
+    required this.url,
+    required this.savePath,
+    required this.startByte,
+    required this.certs,
+  });
+}
+
+Future<void> _downloadWorker(DownloadWorkerArgs args) async {
+  final receivePort = ReceivePort();
+  args.sendPort.send(receivePort.sendPort);
+
+  final dio = Dio();
+  try {
+    if (args.certs['ca'] != null && args.certs['cert'] != null && args.certs['key'] != null) {
+      (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
+        final context = SecurityContext(withTrustedRoots: true);
+        context.setTrustedCertificatesBytes(utf8.encode(args.certs['ca']!));
+        context.useCertificateChainBytes(utf8.encode(args.certs['cert']!));
+        context.usePrivateKeyBytes(utf8.encode(args.certs['key']!));
+        final client = HttpClient(context: context);
+        client.badCertificateCallback = (cert, host, port) => true;
+        return client;
+      };
+    }
+
+    final cancelToken = CancelToken();
+    receivePort.listen((message) {
+      if (message == 'cancel') {
+        cancelToken.cancel();
+        receivePort.close();
+      }
+    });
+
+    int startByte = args.startByte;
+    final partPath = '${args.savePath}.part';
+    
+    Response<ResponseBody> response;
+    try {
+      response = await dio.get<ResponseBody>(
+        args.url,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: {'Range': 'bytes=\$startByte-'},
+        ),
+      );
+    } on DioException catch (e) {
+       if (e.response?.statusCode == 416) {
+          try { File(partPath).deleteSync(); } catch (_) {}
+          startByte = 0;
+          response = await dio.get<ResponseBody>(
+            args.url,
+            cancelToken: cancelToken,
+            options: Options(responseType: ResponseType.stream),
+          );
+       } else {
+         rethrow;
+       }
+    }
+
+    int totalBytes = -1;
+    final cr = response.headers.value(HttpHeaders.contentRangeHeader);
+    if (cr != null) {
+       final parts = cr.split('/');
+       if (parts.length == 2 && parts[1] != '*') totalBytes = int.tryParse(parts[1]) ?? -1;
+    } else {
+       final cl = response.headers.value(HttpHeaders.contentLengthHeader);
+       if (cl != null) totalBytes = startByte + (int.tryParse(cl) ?? 0);
+    }
+
+    final file = File(partPath);
+    IOSink sink;
+    if (startByte > 0 && response.statusCode == 206) {
+       sink = file.openWrite(mode: FileMode.append);
+    } else {
+       startByte = 0;
+       sink = file.openWrite(mode: FileMode.write);
+    }
+
+    int receivedBytes = startByte;
+    int lastUpdate = 0;
+    final stream = response.data!.stream;
+
+    try {
+      await for (final Uint8List chunk in stream) {
+        sink.add(chunk);
+        receivedBytes += chunk.length;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (now - lastUpdate > 800) {
+           lastUpdate = now;
+           args.sendPort.send({'type': 'progress', 'received': receivedBytes, 'total': totalBytes});
+        }
+      }
+    } finally {
+      await sink.flush();
+      await sink.close();
+    }
+
+    if (File(partPath).existsSync()) {
+        final target = File(args.savePath);
+        if (target.existsSync()) try { target.deleteSync(); } catch (_) {}
+        try {
+          File(partPath).renameSync(args.savePath);
+        } catch (e) {
+          // Retry?
+        }
+    }
+
+    args.sendPort.send({'type': 'done'});
+    receivePort.close();
+
+  } catch (e) {
+    if (!CancelToken.isCancel(e as dynamic)) {
+       args.sendPort.send({'type': 'error', 'message': e.toString()});
+    }
+    receivePort.close();
+  } finally {
+    dio.close();
   }
 }

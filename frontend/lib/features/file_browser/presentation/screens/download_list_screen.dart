@@ -18,7 +18,7 @@ class DownloadListScreen extends StatelessWidget {
                     final allChecked = provider.tasks.isNotEmpty && provider.tasks.every((t) => t.isChecked);
                     return Checkbox(
                         value: allChecked,
-                        onChanged: (val) => provider.toggleAllChecked(val),
+                        onChanged: (val) => provider.toggleAllChecked(val ?? false),
                         fillColor: MaterialStateProperty.resolveWith((states) => Colors.white),
                         checkColor: Theme.of(context).primaryColor,
                     );
