@@ -34,12 +34,19 @@ File Browser NAS 是一个轻量级的网络附加存储（NAS）文件浏览系
 
 ### 1. 启动后端
 
+#### 1.1 生成证书 (必须)
 ```powershell
-cd backend
+cd backend/certs
+./gen_nas_identity.ps1 -Username "admin"
+cd ..
+```
+
+#### 1.2 运行服务
+```powershell
 cargo run
 ```
 
-后端服务将在 `http://localhost:8080` 启动。
+后端服务将在 `https://localhost:8443` (mTLS) 启动。
 
 ### 2. 配置虚拟目录
 
@@ -96,6 +103,8 @@ nas/
 ## 文档
 
 - [环境配置详细指南](docs/SETUP.md) - 开发环境搭建步骤
+- [证书管理指南](docs/CERTIFICATES.md) - CA 与 客户端证书生成
+- [配置文件指南](docs/CONFIGURATION.md) - directories.json 详解
 - [API 接口文档](docs/API.md) - 后端 API 详细说明
 - [部署指南](docs/DEPLOYMENT.md) - 生产环境部署指南
 - [前端架构设计](frontend/docs/architecture.md) - Flutter 应用架构说明

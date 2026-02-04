@@ -56,6 +56,10 @@ copy target\release\file-browser-backend.exe C:\FileServer\
 
 # 复制配置文件
 copy directories.json C:\FileServer\
+
+# 复制证书文件夹 (包含 server_cert.pem, server_key.pem, ca_cert.pem)
+# 注意：确保不要将 server_ext.cnf 或 .ps1 脚本复制到生产环境，仅需 pem 文件
+xcopy certs\*.pem C:\FileServer\certs\
 ```
 
 #### 3. 配置虚拟目录

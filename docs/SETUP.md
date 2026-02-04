@@ -72,7 +72,15 @@
    cd backend
    ```
 
-2. 编辑 `directories.json` 配置文件，添加您要管理的目录：
+2. **生成安全证书 (重要)**
+   后端默认开启双向 TLS 认证，必须先生成证书才能运行。
+   ```powershell
+   cd certs
+   ./gen_nas_identity.ps1 -Username "admin"
+   cd ..
+   ```
+
+3. 编辑 `directories.json` 配置文件，添加您要管理的目录：
    ```json
    {
      "path": "/",
