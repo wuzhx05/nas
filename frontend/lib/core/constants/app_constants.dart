@@ -162,7 +162,7 @@ class DefaultUrls {
 
   static const String _pcAddress = '127.0.0.1';
   static const String _androidEmulatorAddress = '10.0.2.2';
-  static const int apiPort = 8080;
+  static const int apiPort = 8443;
 
   /// 根据运行平台返回相应的API地址：
   /// - 优先使用自定义配置

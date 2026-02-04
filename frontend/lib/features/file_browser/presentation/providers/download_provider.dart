@@ -7,7 +7,7 @@ import '../../domain/entities/download_result_entity.dart';
 /// 使用Provider模式管理文件下载状态
 class DownloadProvider with ChangeNotifier {
   /// 下载文件用例
-  final DownloadFileUseCase downloadFileUseCase;
+  late DownloadFileUseCase downloadFileUseCase;
   
   /// 正在下载的文件列表
   final Map<String, bool> _downloadingFiles = {};

@@ -81,7 +81,9 @@ class DependencyInjection {
           ),
         ),
         update: (_, downloadFileUseCase, previous) {
-          return previous ?? DownloadProvider(downloadFileUseCase: downloadFileUseCase);
+          final provider = previous ?? DownloadProvider(downloadFileUseCase: downloadFileUseCase);
+          provider.downloadFileUseCase = downloadFileUseCase;
+          return provider;
         },
       ),
       

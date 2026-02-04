@@ -40,9 +40,9 @@ class AppConfig {
   String get baseUrl {
     // 如果有自定义配置，优先使用
     if (_customServerAddress != null && _customServerPort != null) {
-      return 'http://$_customServerAddress:$_customServerPort';
+      return 'https://$_customServerAddress:$_customServerPort';
     } else {
-      return 'http://${DefaultUrls.hostAddress}:${DefaultUrls.apiPort}';
+      return 'https://${DefaultUrls.hostAddress}:${DefaultUrls.apiPort}';
     }
   }
   
