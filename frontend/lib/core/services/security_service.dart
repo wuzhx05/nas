@@ -22,6 +22,8 @@ class SecurityService {
   SecurityService._internal();
 
   static SecurityService get instance => _instance;
+  
+  SecurityContext? get securityContext => _securityContext;
 
   final _storage = const FlutterSecureStorage();
   

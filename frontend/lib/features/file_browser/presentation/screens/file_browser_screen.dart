@@ -10,6 +10,7 @@ import '../widgets/breadcrumb_navigation.dart';
 import '../widgets/connection_status_indicator.dart';
 import '../widgets/error_display_widget.dart';
 import '../widgets/file_item_widget.dart';
+import 'download_list_screen.dart';
 
 /// 文件浏览器主屏幕
 /// 
@@ -131,6 +132,17 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                 ),
                 
                 const SizedBox(width: Numbers.smallPadding),
+
+                // 下载管理
+                IconButton(
+                  icon: const Icon(Icons.download),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                       MaterialPageRoute(builder: (_) => const DownloadListScreen())
+                    );
+                  },
+                  tooltip: Strings.download,
+                ),
 
                 // 设置按钮
                 IconButton(
@@ -355,61 +367,34 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
   /// [item] 要下载的文件项
   Future<void> _downloadFile(dynamic item) async {
     final downloadProvider = context.read<DownloadProvider>();
-    final settingsProvider = context.read<SettingsProvider>();
-    
-    // 获取自定义下载路径
-    final customDownloadPath = settingsProvider.downloadPath.isNotEmpty 
-        ? settingsProvider.downloadPath 
-        : null;
     
     // 显示下载开始的消息
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('${Strings.downloading} ${item.name}'),
+          content: Text('开始下载: ${item.name}'),
+          action: SnackBarAction(
+            label: '查看',
+            onPressed: () {
+               Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const DownloadListScreen())
+               );
+            },
+          ),
           duration: const Duration(seconds: 2),
         ),
       );
     }
     
     try {
-      // 开始下载
-      final success = await downloadProvider.downloadFile(
-        item.path,
-        customSavePath: customDownloadPath,
-      );
-      
-      if (mounted) {
-        if (success) {
-          // 下载成功
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('${Strings.downloadSuccess}: ${item.name}'),
-              backgroundColor: Theme.of(context).colorScheme.primary,
-              duration: const Duration(seconds: 3),
-            ),
-          );
-        } else {
-          // 下载失败
-          final result = downloadProvider.getDownloadResult(item.path);
-          final errorMessage = result?.errorMessage ?? Strings.downloadFailed;
-          
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('$errorMessage: ${item.name}'),
-              backgroundColor: Theme.of(context).colorScheme.error,
-              duration: const Duration(seconds: 5),
-            ),
-          );
-        }
-      }
+      // 开始下载任务 (后台运行)
+      await downloadProvider.startDownload(item.path, fileName: item.name);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('${Strings.downloadFailed}: $e'),
             backgroundColor: Theme.of(context).colorScheme.error,
-            duration: const Duration(seconds: 5),
           ),
         );
       }
