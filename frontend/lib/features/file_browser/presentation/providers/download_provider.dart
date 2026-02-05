@@ -21,6 +21,9 @@ class DownloadProvider with ChangeNotifier {
   late DownloadFileUseCase downloadFileUseCase;
   late BrowseFilesUseCase browseFilesUseCase;
   
+  // Optional custom download path from settings
+  String? customDownloadPath;
+  
   final NotificationService _notificationService = NotificationService();
   final Dio _dio = Dio();
 
@@ -57,13 +60,24 @@ class DownloadProvider with ChangeNotifier {
     
     // Determine download path
     Directory? downloadDir;
-    if (Platform.isAndroid) {
-       downloadDir = Directory('/storage/emulated/0/Download');
-       if (!downloadDir.existsSync()) {
-          downloadDir = await getExternalStorageDirectory();
-       }
-    } else {
-       downloadDir = await getApplicationDocumentsDirectory();
+    
+    if (customDownloadPath != null && customDownloadPath!.isNotEmpty) {
+        downloadDir = Directory(customDownloadPath!);
+        if (!downloadDir.existsSync()) {
+             downloadDir = null;
+        }
+    }
+
+    if (downloadDir == null) {
+      if (Platform.isAndroid) {
+         downloadDir = Directory('/storage/emulated/0/Download');
+         if (!downloadDir.existsSync()) {
+            downloadDir = await getExternalStorageDirectory();
+         }
+      } else {
+         downloadDir = await getDownloadsDirectory();
+         downloadDir ??= await getApplicationDocumentsDirectory();
+      }
     }
     
     // 1. Resolve potential duplicate filename
@@ -98,13 +112,24 @@ class DownloadProvider with ChangeNotifier {
       
       // Determine base download path (same as single file)
       Directory? downloadDir;
-      if (Platform.isAndroid) {
-         downloadDir = Directory('/storage/emulated/0/Download');
-         if (!downloadDir.existsSync()) {
-            downloadDir = await getExternalStorageDirectory();
-         }
-      } else {
-         downloadDir = await getApplicationDocumentsDirectory();
+
+      if (customDownloadPath != null && customDownloadPath!.isNotEmpty) {
+          downloadDir = Directory(customDownloadPath!);
+          if (!downloadDir.existsSync()) {
+               downloadDir = null;
+          }
+      }
+
+      if (downloadDir == null) {
+        if (Platform.isAndroid) {
+           downloadDir = Directory('/storage/emulated/0/Download');
+           if (!downloadDir.existsSync()) {
+              downloadDir = await getExternalStorageDirectory();
+           }
+        } else {
+           downloadDir = await getDownloadsDirectory();
+           downloadDir ??= await getApplicationDocumentsDirectory();
+        }
       }
 
       // Create local folder
