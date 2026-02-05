@@ -132,6 +132,26 @@ class NetworkClient {
 }
 ```
 
+### 多线程下载架构 (Isolates)
+
+为了避免在大文件下载和频繁 I/O 操作时阻塞 UI 线程（尤其是在 Windows 平台），下载功能采用了 Flutter Isolate 隔离技术。
+
+**架构特点**:
+- **主 Isolates (UI)**: 负责展示进度、管理任务状态、响应用户操作（暂停/取消）。
+- **Worker Isolates**: 每个下载任务在独立的 Isolate 中运行，负责实际的网络请求和文件写入。
+- **通信机制**: 使用 `SendPort` 和 `ReceivePort` 进行双向通信。
+  - 主 -> Worker: 发送取消指令、证书数据。
+  - Worker -> 主: 发送进度更新、完成/错误状态。
+
+**流程图**:
+```
+[UI Isolate]  <-- (Ports/Messages) --> [Worker Isolate 1 (Task A)]
+     |                                          |
+[DownloadProvider]                              |--> [Dio (Network)]
+     |                                          |
+[NotificationService]                           |--> [File System (Write)]
+```
+
 ### 错误处理
 
 自定义异常体系：
