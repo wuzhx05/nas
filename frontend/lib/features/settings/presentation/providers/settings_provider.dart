@@ -124,16 +124,18 @@ class SettingsProvider with ChangeNotifier {
     }
   }
 
+
   /// Import Identity Config
   Future<void> importIdentity(String password) async {
     _isSaving = true;
     notifyListeners();
     try {
-      final serverUrlUrl = await SecurityService.instance.importIdentity(password);
-      if (serverUrlUrl != null) {
+      final serverUrls = await SecurityService.instance.importIdentity(password);
+      if (serverUrls.isNotEmpty) {
          // Parse serverUrl to update address/port to avoid redundancy
+         // User prefers the first one by default, but can switch later if UI supports it
          try {
-           final uri = Uri.parse(serverUrlUrl);
+           final uri = Uri.parse(serverUrls.first);
            _serverAddress = uri.host;
            _serverPort = uri.port;
            // Save these updates
@@ -141,6 +143,13 @@ class SettingsProvider with ChangeNotifier {
            await prefs.setString(_serverAddressKey, _serverAddress);
            await prefs.setInt(_serverPortKey, _serverPort);
            AppConfig.instance.setCustomServerConfig(_serverAddress, _serverPort);
+           
+           // Run Auto Select on First Import for better UX
+           if (serverUrls.length > 1) {
+             // Don't await, let it run in background and update UI when done
+             autoSelectBestServer();
+           }
+
          } catch (_) {}
       }
     } finally {
@@ -148,6 +157,95 @@ class SettingsProvider with ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// Get available server URLs from identity
+  Future<List<String>> getAvailableUrls() {
+    return SecurityService.instance.getAvailableServerUrls();
+  }
+
+  /// Manually select a server URL
+  Future<void> selectServerUrl(String url) async {
+      try {
+           final uri = Uri.parse(url);
+           _serverAddress = uri.host;
+           _serverPort = uri.port;
+           
+           _isSaving = true;
+           notifyListeners();
+
+           // Save these updates
+           final prefs = await SharedPreferences.getInstance();
+           await prefs.setString(_serverAddressKey, _serverAddress);
+           await prefs.setInt(_serverPortKey, _serverPort);
+           AppConfig.instance.setCustomServerConfig(_serverAddress, _serverPort);
+      } catch (_) {
+        // invalid url
+      } finally {
+        _isSaving = false;
+        notifyListeners();
+      }
+  }
+
+  /// 自动选择最佳节点
+  /// 
+  /// 并发测试所有可用节点的连通性，选择响应最快的一个
+  Future<String?> autoSelectBestServer() async {
+    final urls = await getAvailableUrls();
+    if (urls.isEmpty) return null;
+    if (urls.length == 1) {
+      await selectServerUrl(urls.first);
+      return urls.first;
+    }
+
+    _isSaving = true;
+    notifyListeners();
+
+    try {
+      final client = SecurityService.instance.getHttpClient();
+      
+      // 创建并发任务
+      final futures = urls.map((url) async {
+        try {
+          final uri = Uri.parse("$url/health");
+          final stopwatch = Stopwatch()..start();
+          final response = await client.get(uri).timeout(const Duration(seconds: 3));
+          stopwatch.stop();
+          
+          if (response.statusCode == 200) {
+            return MapEntry(url, stopwatch.elapsedMilliseconds);
+          }
+        } catch (e) {
+          // ignore error
+        }
+        return null;
+      });
+
+      final results = await Future.wait(futures);
+      
+      // 过滤掉失败的，按时间排序
+      final validResults = results
+          .where((e) => e != null)
+          .map((e) => e!)
+          .toList();
+      
+      validResults.sort((a, b) => a.value.compareTo(b.value));
+
+      if (validResults.isNotEmpty) {
+        final bestUrl = validResults.first.key;
+        // 调用现有的选择逻辑来完成切换和持久化
+        await selectServerUrl(bestUrl); 
+        return bestUrl;
+      }
+    } finally {
+      // selectServerUrl 会处理 isSaving = false，但为了保险
+      if (_isSaving) {
+        _isSaving = false;
+        notifyListeners();
+      }
+    }
+    return null;
+  }
+
   
   /// Clear Identity
   Future<void> clearIdentity() async {

@@ -1,2 +1,5 @@
 directories.json
-certs/
+
+# Certs (ignore generated keys/certs, but keep scripts)
+certs/*
+!certs/gen_nas_identity.ps1

@@ -105,6 +105,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Consumer<SettingsProvider>(
       builder: (context, provider, _) {
       final isLocked = provider.hasIdentity;
+      
+      // Fix: 同步 Provider 状态到 Controller，解决切换节点后 UI 不刷新的问题
+      if (isLocked) {
+        if (_serverAddressController.text != provider.serverAddress) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+             if (mounted) _serverAddressController.text = provider.serverAddress;
+          });
+        }
+        if (_serverPortController.text != provider.serverPort.toString()) {
+           WidgetsBinding.instance.addPostFrameCallback((_) {
+             if (mounted) _serverPortController.text = provider.serverPort.toString();
+           });
+        }
+      }
+
       return Card(
         child: Padding(
           padding: const EdgeInsets.all(Numbers.defaultPadding),
@@ -229,8 +244,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const ListTile(
                         leading: Icon(Icons.check_circle, color: Colors.green),
                         title: Text("已安装身份证书"),
-                        subtitle: Text("mTLS 双向认证已激活，服务器配置已锁定"),
+                        subtitle: Text("mTLS 双向认证已激活"),
                       ),
+                      FutureBuilder<List<String>>(
+                        future: provider.getAvailableUrls(),
+                        builder: (context, snapshot) {
+                          if (!snapshot.hasData || snapshot.data!.isEmpty) return const SizedBox.shrink();
+                          final urls = snapshot.data!;
+                          if (urls.length <= 1) return const SizedBox.shrink();
+
+                          return ExpansionTile(
+                            initiallyExpanded: true,
+                            title: const Text("服务器接入点"),
+                            subtitle: Text("当前: ${provider.serverAddress}:${provider.serverPort}"),
+                            children: [
+                               Padding(
+                                 padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                                 child: SizedBox(
+                                   width: double.infinity,
+                                   child: FilledButton.tonal(
+                                     onPressed: provider.isSaving ? null : () async {
+                                        final best = await provider.autoSelectBestServer();
+                                        if (context.mounted) {
+                                          if (best != null) {
+                                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("已切换至最佳节点: $best")));
+                                          } else {
+                                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("所有节点均无法连接或超时"), backgroundColor: Colors.orange));
+                                          }
+                                        }
+                                     },
+                                     child: Row(
+                                       mainAxisAlignment: MainAxisAlignment.center,
+                                       children: [
+                                          provider.isSaving 
+                                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) 
+                                            : const Icon(Icons.bolt),
+                                          const SizedBox(width: 8),
+                                          const Text("自动检测并选择最快节点"),
+                                       ],
+                                     ),
+                                   ),
+
+                                 ),
+                               ),
+                               ...urls.map((url) {
+                                final uri = Uri.parse(url);
+                                final isSelected = uri.host == provider.serverAddress && uri.port == provider.serverPort;
+                                return RadioListTile<String>(
+                                  title: Text(url),
+                                  value: url,
+                                  groupValue: isSelected ? url : null,
+                                  onChanged: (val) {
+                                    if (val != null) provider.selectServerUrl(val);
+                                  },
+                                );
+                            }).toList(),
+                            ],
+                          );
+                        }
+                      ),
+
                       const SizedBox(height: Numbers.smallPadding),
                       OutlinedButton.icon(
                         icon: const Icon(Icons.delete_forever, color: Colors.red),

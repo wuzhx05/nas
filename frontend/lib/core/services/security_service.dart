@@ -46,7 +46,25 @@ class SecurityService {
   static const _kCaCert = 'ca_cert';
   static const _kClientCert = 'client_cert';
   static const _kClientKey = 'client_key';
-  static const _kServerUrl = 'server_url'; // To check redundancy
+  static const _kServerUrls = 'server_urls'; // Stores JSON list of available URLs
+  static const _kServerUrl = 'server_url'; // Stores the currently selected one
+
+  /// Get list of available server URLs from imported config
+  Future<List<String>> getAvailableServerUrls() async {
+    final str = await _storage.read(key: _kServerUrls);
+    if (str != null) {
+      try {
+        final List<dynamic> jsonList = json.decode(str);
+        return jsonList.cast<String>();
+      } catch (e) {
+        print("Error parsing server_urls: $e");
+      }
+    }
+    // Fallback
+    final single = await _storage.read(key: _kServerUrl);
+    if (single != null) return [single];
+    return [];
+  }
 
   /// Initialize: Load certs from storage if available
   Future<void> initialize() async {
@@ -71,8 +89,8 @@ class SecurityService {
   }
 
   /// Import Identity from .nas-config file
-  /// Returns the extracted ServerURL if successful
-  Future<String?> importIdentity(String password) async {
+  /// Returns the extracted ServerURLs if successful
+  Future<List<String>> importIdentity(String password) async {
     // 1. Pick File
     FilePickerResult? result = await FilePicker.platform.pickFiles();
 
@@ -91,16 +109,13 @@ class SecurityService {
         }
 
         // 2. Derive Key (PBKDF2)
-        // Note: encrypt package doesn't have robust PBKDF2 built-in with arbitrary iterations?
-        // We use pointycastle manually or a simple derivation if the generator matched it.
-        // Assuming standard AES-256-CBC.
-        // Key Derivation:
+        // ... (Key Derivation omitted for brevity, assuming existing logic) 
         final salt = base64.decode(saltBase64);
-        final keyImpl = pc.PBKDF2KeyDerivator(pc.HMac(pc.SHA1Digest(), 64)); // SHA1 common for PBKDF2
+        final keyImpl = pc.PBKDF2KeyDerivator(pc.HMac(pc.SHA1Digest(), 64)); 
         keyImpl.init(pc.Pbkdf2Parameters(
             Uint8List.fromList(salt), 
-            10000, // 10k iterations as per requirement
-            32 // 256 bits
+            10000, 
+            32 
         ));
         final keyBytes = keyImpl.process(Uint8List.fromList(utf8.encode(password)));
         
@@ -112,7 +127,15 @@ class SecurityService {
         
         // 3. Parse Payload
         final payload = json.decode(decryptedInfo);
-        final serverUrl = payload['serverUrl'];
+        
+        // Handle both legacy 'serverUrl' and new 'serverUrls'
+        List<String> serverUrls = [];
+        if (payload['serverUrls'] != null) {
+          serverUrls = List<String>.from(payload['serverUrls']);
+        } else if (payload['serverUrl'] != null) {
+          serverUrls.add(payload['serverUrl']);
+        }
+
         final caCheck = payload['ca'];
         final clientCertCheck = payload['clientCert'];
         final clientKeyCheck = payload['privateKey'];
@@ -135,20 +158,23 @@ class SecurityService {
         await _storage.write(key: _kCaCert, value: ca);
         await _storage.write(key: _kClientCert, value: clientCert);
         await _storage.write(key: _kClientKey, value: clientKey);
-        if (serverUrl != null) {
-           await _storage.write(key: _kServerUrl, value: serverUrl);
+        
+        if (serverUrls.isNotEmpty) {
+           await _storage.write(key: _kServerUrls, value: json.encode(serverUrls));
+           // Default to first URL if none selected previously
+           await _storage.write(key: _kServerUrl, value: serverUrls.first);
         }
 
         // 5. Load into Context
         await initialize();
         
-        return serverUrl; // Return URL so settings can update if needed
+        return serverUrls; 
       } catch (e) {
         print("Import failed: $e");
         throw Exception("Failed to decrypt or parse config. Wrong password?");
       }
     }
-    return null;
+    return [];
   }
   
   Future<void> clearIdentity() async {
@@ -156,6 +182,7 @@ class SecurityService {
     await _storage.delete(key: _kClientCert);
     await _storage.delete(key: _kClientKey);
     await _storage.delete(key: _kServerUrl);
+    await _storage.delete(key: _kServerUrls);
     _securityContext = null;
     _isConfigured = false;
   }
