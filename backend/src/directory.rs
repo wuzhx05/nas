@@ -351,6 +351,9 @@ const INHERIT_MARKER: &str = "<INHERIT>";
                 }
             }
 
+            // Validation: Readers/Writers of parent should be superset of child's
+            // TODO 
+
             let dir = match &child.kind {
                 DirectoryKind::Real { real_path } => Directory::Real(RealDirectory::new(
                     format!("{}{}/", current_logic_path, child.name.clone()),

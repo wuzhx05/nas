@@ -4,6 +4,10 @@ use actix_web::http::header;
 use serde::{Deserialize, Serialize};
 use crate::directory::{Directory, FileItem, ROOT_DIRECTORY};
 use crate::auth::AuthUser;
+use std::hash::{Hash, Hasher};
+use std::collections::hash_map::DefaultHasher;
+use std::fs;
+use std::path::Path;
 
 /// 应用状态（目前为空）
 pub struct AppState {}
@@ -98,6 +102,83 @@ pub async fn download_file(
             Err(actix_web::error::ErrorNotFound("File not found"))
         }
     }
+}
+
+/// 获取文件缩略图
+/// 
+/// 1. 验证权限
+/// 2. 检查缓存 (Hash(path + mtime))
+/// 3. 不存在则生成并缓存 (300x300 jpg)
+pub async fn get_thumbnail(
+    req: HttpRequest,
+    query: web::Query<DownloadRequest>,
+) -> Result<NamedFile> {
+    // Auth check
+    let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
+        auth_user.0.clone()
+    } else {
+        return Err(actix_web::error::ErrorForbidden("Access Denied"));
+    };
+
+    let path = &query.path;
+
+    // Resolve path
+    let real_path = match ROOT_DIRECTORY.navigate(path) {
+        Some(Directory::Real(real_dir)) => {
+            if !real_dir.can_read(&user_cn) {
+                    return Err(actix_web::error::ErrorForbidden("Access Denied"));
+            }
+            real_dir.real_path.clone()
+        },
+        _ => return Err(actix_web::error::ErrorNotFound("File not found or is virtual")),
+    };
+
+    if !real_path.is_file() {
+            return Err(actix_web::error::ErrorBadRequest("Path is not a file"));
+    }
+
+    // Generate Cache Key
+    let metadata = fs::metadata(&real_path)?;
+    let mtime = metadata.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+    
+    let mut hasher = DefaultHasher::new();
+    real_path.hash(&mut hasher);
+    format!("{:?}", mtime).hash(&mut hasher);
+    let hash = hasher.finish();
+
+    let cache_dir = Path::new("target/tmp/thumbs");
+    if !cache_dir.exists() {
+        fs::create_dir_all(cache_dir)?;
+    }
+    
+    let thumb_filename = format!("{:x}.jpg", hash);
+    let thumb_path = cache_dir.join(&thumb_filename);
+
+    if thumb_path.exists() {
+        return Ok(NamedFile::open(thumb_path)?);
+    }
+
+    // Generate Thumbnail (Blocking)
+    let real_path_clone = real_path.clone();
+    let thumb_path_clone = thumb_path.clone();
+
+    web::block(move || {
+        let img = image::open(&real_path_clone).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, format!("Image load error: {}", e))
+        })?;
+        
+        let thumb = img.resize(300, 300, image::imageops::FilterType::Triangle);
+        
+        thumb.save(&thumb_path_clone).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, format!("Image save error: {}", e))
+        })?;
+        Ok::<_, std::io::Error>(())
+    }).await.map_err(|e| {
+            log::error!("Blocking error: {}", e);
+            actix_web::error::ErrorInternalServerError("Thumbnail generation failed")
+    })??;
+
+    Ok(NamedFile::open(thumb_path)?)
 }
 
 /// 文件浏览处理器

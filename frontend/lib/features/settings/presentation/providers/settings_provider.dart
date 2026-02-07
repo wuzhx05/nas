@@ -1,5 +1,6 @@
 import 'package:file_browser_app/core/constants/app_constants.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as path;
 import '../../../../config/app_config.dart';
@@ -103,6 +104,14 @@ class SettingsProvider with ChangeNotifier {
       notifyListeners();
     }
   }
+
+  /// 清除图片缓存
+  void clearImageCache() {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    notifyListeners();
+  }
+
   
   /// 更新服务器端口
   /// 

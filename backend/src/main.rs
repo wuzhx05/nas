@@ -8,6 +8,7 @@ mod directory;
 mod utils;
 mod auth;
 mod handlers;
+mod config;
 
 use handlers::AppState;
 
@@ -18,6 +19,10 @@ async fn main() -> std::io::Result<()> {
 
     // 1. 初始化日志
     utils::setup_logger().ok();
+    
+    // Load configuration
+    let server_config = config::ServerConfig::load();
+    log::info!("Loaded config with {} workers", server_config.workers.unwrap_or(1));
 
     // 2. 加载CA证书用于客户端身份验证
     let mut root_store = RootCertStore::empty();
@@ -45,6 +50,11 @@ async fn main() -> std::io::Result<()> {
 
     let app_state = web::Data::new(AppState {});
 
+    // Use workers from config
+    let workers = server_config.workers.unwrap();
+
+    log::info!("Starting mTLS server on 0.0.0.0:8443 with {} workers", workers);
+
     HttpServer::new(move || {
         App::new()
             .app_data(app_state.clone())
@@ -58,9 +68,11 @@ async fn main() -> std::io::Result<()> {
             .route("/health", web::get().to(handlers::health_check))
             .route("/api/browse", web::get().to(handlers::browse_files))
             .route("/api/download", web::get().to(handlers::download_file))
+            .route("/api/thumbnail", web::get().to(handlers::get_thumbnail))
     })
     .on_connect(auth::on_connect)
     .bind_rustls_0_23("0.0.0.0:8443", config)?
+    .workers(workers)
     .run()
     .await
 }

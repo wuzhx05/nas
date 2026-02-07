@@ -20,4 +20,6 @@ x509-parser = "0.18.0"
 tokio-rustls = { version = "0.26.4", features = ["ring"] }
 fern = { version = "0.6", features = ["colored"] }
 log = "0.4"
+num_cpus = "1.0"
 actix-tls = { version = "3.5.0", features = ["rustls-0_23"] }
+image = "0.24"

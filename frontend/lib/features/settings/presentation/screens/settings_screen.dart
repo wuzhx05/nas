@@ -450,6 +450,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildActionsSection() {
     return Column(
       children: [
+        // Clear Cache Button
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () {
+              context.read<SettingsProvider>().clearImageCache();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Image cache cleared')),
+              );
+            },
+            icon: const Icon(Icons.cleaning_services),
+            label: const Text('清除图片缓存'),
+          ),
+        ),
+        const SizedBox(height: Numbers.defaultPadding),
         // 重置按钮
         SizedBox(
           width: double.infinity,

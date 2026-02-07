@@ -41,6 +41,9 @@ class FileBrowserProvider with ChangeNotifier {
   
   /// 服务器连接状态
   bool _isServerConnected = false;
+
+  /// 是否为网格视图 (默认为列表视图)
+  bool _isGridView = false;
   
   /// 创建文件浏览器状态管理类
   FileBrowserProvider({
@@ -67,6 +70,9 @@ class FileBrowserProvider with ChangeNotifier {
   
   /// 获取服务器连接状态
   bool get isServerConnected => _isServerConnected;
+
+  /// 获取是否为网格视图
+  bool get isGridView => _isGridView;
   
   /// 获取路径段列表（用于面包屑导航）
   List<String> get pathSegments {
@@ -88,7 +94,14 @@ class FileBrowserProvider with ChangeNotifier {
   
   /// 判断是否可以返回上级目录
   bool get canGoUp => _parentPath != null;
-  
+
+  /// 切换视图模式
+  void toggleViewMode() {
+    _isGridView = !_isGridView;
+    notifyListeners();
+  }
+
+  /// 
   // 公共方法
   
   /// 检查服务器连接状态
@@ -139,6 +152,21 @@ class FileBrowserProvider with ChangeNotifier {
   /// 清除所有选择
   void clearSelection() {
     _selectedPaths.clear();
+    notifyListeners();
+  }
+
+  /// 切换全选状态
+  void toggleSelectAll() {
+    if (_selectedPaths.length == _items.length) {
+      // 已经全选 -> 动作是取消全选
+      _selectedPaths.clear(); 
+    } else {
+      // 未全选 -> 动作是全选
+      // 注意：应该只选中文件，还是文件和目录都选中？通常是选中当前列表所有项
+      for (var item in _items) {
+        _selectedPaths.add(item.path);
+      }
+    }
     notifyListeners();
   }
   

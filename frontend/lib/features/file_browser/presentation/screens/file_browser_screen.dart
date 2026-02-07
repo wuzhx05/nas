@@ -10,6 +10,7 @@ import '../widgets/breadcrumb_navigation.dart';
 import '../widgets/connection_status_indicator.dart';
 import '../widgets/error_display_widget.dart';
 import '../widgets/file_item_widget.dart';
+import '../widgets/file_grid_item_widget.dart';
 import 'download_list_screen.dart';
 
 /// 文件浏览器主屏幕
@@ -112,9 +113,13 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                     title: Text('已选择 ${provider.selectedPaths.length} 项'),
                     actions: [
                         IconButton(
-                            icon: const Icon(Icons.select_all),
-                            tooltip: '全选',
-                            onPressed: () => provider.selectAll(),
+                            icon: Icon(
+                                provider.selectedPaths.length == provider.items.length
+                                    ? Icons.deselect
+                                    : Icons.select_all
+                            ),
+                            tooltip: provider.selectedPaths.length == provider.items.length ? '取消全选' : '全选',
+                            onPressed: () => provider.toggleSelectAll(),
                         ),
                         IconButton(
                             icon: const Icon(Icons.download),
@@ -133,55 +138,87 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
               backgroundColor: Theme.of(context).colorScheme.primaryContainer,
               foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
               actions: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
                 // 连接状态指示器
                 ConnectionStatusIndicator(
                   isConnected: provider.isServerConnected,
                 ),
                 
-                const SizedBox(width: Numbers.smallPadding),
-                
-                // 刷新按钮
+                // 视图切换按钮
                 IconButton(
-                  icon: const Icon(Icons.refresh),
-                  onPressed: provider.isLoading ? null : () => provider.refresh(),
-                  tooltip: Strings.refresh,
+                  icon: Icon(provider.isGridView ? Icons.view_list : Icons.grid_view),
+                  onPressed: () => provider.toggleViewMode(),
+                  tooltip: provider.isGridView ? "列表视图" : "网格视图",
                 ),
-                
-                // 返回上级按钮
-                IconButton(
-                  icon: const Icon(Icons.arrow_upward),
-                  onPressed: provider.canGoUp && !provider.isLoading
-                      ? () => provider.navigateUp()
-                      : null,
-                  tooltip: Strings.goUp,
-                ),
-                
-                const SizedBox(width: Numbers.smallPadding),
 
-                // 下载管理
-                IconButton(
-                  icon: const Icon(Icons.download),
-                  onPressed: () {
-                    Navigator.of(context).push(
-                       MaterialPageRoute(builder: (_) => const DownloadListScreen())
-                    );
+                // 更多菜单 (放置较少使用的功能)
+                PopupMenuButton<String>(
+                  tooltip: '更多选项',
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'refresh':
+                        if (!provider.isLoading) provider.refresh();
+                        break;
+                      case 'up':
+                        if (provider.canGoUp && !provider.isLoading) provider.navigateUp();
+                        break;
+                      case 'downloads':
+                         Navigator.of(context).push(
+                           MaterialPageRoute(builder: (_) => const DownloadListScreen())
+                        );
+                        break;
+                      case 'settings':
+                        _navigateToSettings();
+                        break;
+                    }
                   },
-                  tooltip: Strings.download,
+                  itemBuilder: (BuildContext context) {
+                    return [
+                      PopupMenuItem<String>(
+                        value: 'refresh',
+                        enabled: !provider.isLoading,
+                        child: const Row(
+                          children: [
+                            Icon(Icons.refresh),
+                            SizedBox(width: 8),
+                            Text(Strings.refresh),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem<String>(
+                        value: 'up',
+                        enabled: provider.canGoUp && !provider.isLoading,
+                        child: const Row(
+                          children: [
+                            Icon(Icons.arrow_upward),
+                            SizedBox(width: 8),
+                            Text(Strings.goUp),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem<String>(
+                        value: 'downloads',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.download),
+                            const SizedBox(width: 8),
+                            Text(Strings.download),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem<String>(
+                        value: 'settings',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.settings),
+                            const SizedBox(width: 8),
+                            Text(Strings.settings),
+                          ],
+                        ),
+                      ),
+                    ];
+                  },
                 ),
-
-                // 设置按钮
-                IconButton(
-                  icon: const Icon(Icons.settings),
-                  onPressed: () => _navigateToSettings(),
-                  tooltip: Strings.settings,
-                ), 
-                
-                const SizedBox(width: Numbers.smallPadding),
-              ],
-            )
             ],
             );
           },
@@ -239,7 +276,9 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
         Expanded(
           child: provider.items.isEmpty
               ? _buildEmptyState()
-              : _buildFileListView(provider),
+              : (provider.isGridView 
+                  ? _buildFileGridView(provider) 
+                  : _buildFileListView(provider)),
         ),
       ],
     );
@@ -270,6 +309,48 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
     );
   }
   
+  /// 构建文件网格视图
+  Widget _buildFileGridView(FileBrowserProvider provider) {
+    return GridView.builder(
+      padding: const EdgeInsets.all(Numbers.smallPadding),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 200, // 每个网格最大宽度200，自动计算列数
+        childAspectRatio: 0.8, 
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+      ),
+      itemCount: provider.items.length,
+      itemBuilder: (context, index) {
+        final item = provider.items[index];
+        final isSelected = provider.selectedPaths.contains(item.path);
+        
+        return FileGridItemWidget(
+          item: item,
+          isSelected: isSelected,
+          isSelectionMode: provider.isSelectionMode,
+          onSelected: (val) {
+             provider.toggleSelection(item.path);
+          },
+          onDoubleTap: item.isDirectory
+              ? () {
+                   provider.navigateToDirectory(item.path);
+                }
+              : null,
+          onTap: () {
+            if (provider.isSelectionMode) {
+                provider.toggleSelection(item.path);
+            }
+          },
+          onLongPress: () {
+            if (!provider.isSelectionMode) {
+                provider.toggleSelection(item.path);
+            }
+          },
+        );
+      },
+    );
+  }
+
   /// 构建文件列表视图
   Widget _buildFileListView(FileBrowserProvider provider) {
     return ListView.builder(
