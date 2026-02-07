@@ -36,6 +36,8 @@ class FileItemEntity {
   
   /// 获取格式化的文件大小
   String get displaySize => FileUtils.formatFileSize(size);
+
+
   
   /// 获取文件类型分类
   FileTypeCategory get fileType {

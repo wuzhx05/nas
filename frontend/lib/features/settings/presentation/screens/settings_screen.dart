@@ -454,11 +454,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         SizedBox(
           width: double.infinity,
           child: OutlinedButton.icon(
-            onPressed: () {
-              context.read<SettingsProvider>().clearImageCache();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Image cache cleared')),
-              );
+            onPressed: () async {
+              await context.read<SettingsProvider>().clearImageCache();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('图片缓存已清除（内存+磁盘）')),
+                );
+              }
             },
             icon: const Icon(Icons.cleaning_services),
             label: const Text('清除图片缓存'),

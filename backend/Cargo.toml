@@ -23,3 +23,8 @@ log = "0.4"
 num_cpus = "1.0"
 actix-tls = { version = "3.5.0", features = ["rustls-0_23"] }
 image = "0.24"
+exif = { package = "kamadak-exif", version = "0.5" }
+
+[[bin]]
+name = "test-orientation"
+path = "src/bin/test_orientation.rs"

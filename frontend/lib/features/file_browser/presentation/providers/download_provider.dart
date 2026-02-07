@@ -2,15 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
+import 'package:permission_handler/permission_handler.dart';
 
-import '../../../../config/app_config.dart';
+
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/services/security_service.dart';
 import '../../domain/entities/download_task.dart';
@@ -27,12 +27,9 @@ class DownloadProvider with ChangeNotifier {
   final NotificationService _notificationService = NotificationService();
   final Dio _dio = Dio();
 
-  List<DownloadTask> _tasks = [];
+  final List<DownloadTask> _tasks = [];
   List<DownloadTask> get tasks => _tasks;
 
-  // Track cancel tokens for active downloads (Legacy/Main thread)
-  final Map<String, CancelToken> _cancelTokens = {};
-  
   // Track active isolates
   final Map<String, Isolate> _activeIsolates = {};
   final Map<String, SendPort> _isolateSendPorts = {};
@@ -93,6 +90,8 @@ class DownloadProvider with ChangeNotifier {
     }
 
     final url = downloadFileUseCase.getDownloadUrl(remotePath);
+    
+    await _checkPermissions();
 
     final task = DownloadTask.create(
       fileName: finalName,
@@ -100,10 +99,13 @@ class DownloadProvider with ChangeNotifier {
       savePath: finalSavePath,
     );
 
-    _tasks.insert(0, task);
+    // Initial status pending
+    task.status = DownloadStatus.pending;
+    _tasks.add(task);
+    _sortTasks();
     notifyListeners();
 
-    _executeDownload(task);
+    _processDownloadQueue();
   }
 
   /// Recursively download a directory
@@ -134,12 +136,14 @@ class DownloadProvider with ChangeNotifier {
 
       // Create local folder
       final localFolderPath = p.join(downloadDir!.path, name);
+      
+      await _checkPermissions();
+      
       final localDir = Directory(localFolderPath);
       if (!localDir.existsSync()) {
           try {
              localDir.createSync(recursive: true);
           } catch (e) {
-             print("Error creating directory $localFolderPath: $e");
           }
       }
       
@@ -154,7 +158,6 @@ class DownloadProvider with ChangeNotifier {
                if (item.isDirectory) {
                    final nextLocalPath = p.join(localPath, item.name);
                    Directory(nextLocalPath).createSync();
-                   if (kDebugMode) print("Created folder: $nextLocalPath");
                    await _downloadDirectoryRecursive(item.path, nextLocalPath);
                } else {
                    final url = downloadFileUseCase.getDownloadUrl(item.path);
@@ -166,20 +169,81 @@ class DownloadProvider with ChangeNotifier {
                       savePath: savePath,
                    );
                    
-                   _tasks.insert(0, task);
+                   task.status = DownloadStatus.pending;
+                   _tasks.add(task);
+                   _sortTasks();
                    notifyListeners(); 
                    
-                   _executeDownload(task); 
+                   _processDownloadQueue();
                    
-                   await Future.delayed(const Duration(milliseconds: 50));
+                   // Small yield to keep UI responsive
+                   await Future.delayed(const Duration(milliseconds: 5));
                }
            }
        } catch (e) {
-           print("Error browsing directory for download: $e");
        }
   }
 
+  void _processDownloadQueue() {
+    final activeCount = _tasks.where((t) => t.status == DownloadStatus.downloading).length;
+    
+    if (activeCount < 3) {
+      try {
+        // Pending tasks are sorted by createdAt (Oldest first)
+        // So we pick the first one
+        final pendingTask = _tasks.firstWhere((t) => t.status == DownloadStatus.pending);
+        _executeDownload(pendingTask);
+      } catch (e) {
+        // No pending tasks found
+      }
+    }
+  }
+
+  void _sortTasks() {
+    _tasks.sort((a, b) {
+      int pA = _getStatusPriority(a.status);
+      int pB = _getStatusPriority(b.status);
+      if (pA != pB) return pA.compareTo(pB);
+      
+      if (a.status == DownloadStatus.pending) {
+         return a.createdAt.compareTo(b.createdAt);
+      }
+      return b.createdAt.compareTo(a.createdAt);
+    });
+  }
+
+  int _getStatusPriority(DownloadStatus status) {
+    switch (status) {
+      case DownloadStatus.downloading: return 0;
+      case DownloadStatus.pending: return 1;
+      case DownloadStatus.paused: return 2;
+      case DownloadStatus.failed: return 3;
+      case DownloadStatus.canceled: return 4;
+      case DownloadStatus.completed: return 5;
+    }
+  }
+
+  Future<bool> _checkPermissions() async {
+    if (!Platform.isAndroid) return true;
+    
+    // Try basic storage permission
+    if (await Permission.storage.request().isGranted) return true;
+    
+    // Try manage external storage (for Android 11+)
+    if (await Permission.manageExternalStorage.request().isGranted) return true;
+    
+    // Android 13+ granular permissions
+    bool photos = await Permission.photos.request().isGranted;
+    bool videos = await Permission.videos.request().isGranted;
+    bool audio = await Permission.audio.request().isGranted;
+    
+    // If any granted, we might be good for specific files, but for 'Download' folder...
+    // Usually invalid path is the issue if we don't have manage storage.
+    return photos || videos || audio;
+  }
+
   Future<void> _executeDownload(DownloadTask task) async {
+    // Determine path for .part file
     final partPath = '${task.savePath}.part';
     int startByte = 0;
     try {
@@ -191,6 +255,7 @@ class DownloadProvider with ChangeNotifier {
 
     task.status = DownloadStatus.downloading;
     task.receivedBytes = startByte;
+    _sortTasks();
     notifyListeners();
 
     final certs = await SecurityService.instance.getCertificates();
@@ -222,6 +287,7 @@ class DownloadProvider with ChangeNotifier {
              notifyListeners();
           } else if (type == 'done') {
              task.status = DownloadStatus.completed;
+             _sortTasks();
              if (task.totalBytes > 0) task.receivedBytes = task.totalBytes;
              
              _cleanupIsolate(task.id);
@@ -239,6 +305,7 @@ class DownloadProvider with ChangeNotifier {
                 );
              } catch (_) {}
              notifyListeners();
+             _processDownloadQueue(); // Trigger next
              break;
           } else if (type == 'error') {
              throw Exception(message['message']);
@@ -252,52 +319,77 @@ class DownloadProvider with ChangeNotifier {
          task.errorMessage = e.toString();
          notifyListeners();
        }
+       // Even on error, try next task
+       _processDownloadQueue();
     }
   }
 
   void pauseTask(String id) {
-    final task = _tasks.firstWhere((t) => t.id == id);
-    if (task.status == DownloadStatus.downloading) {
-      task.status = DownloadStatus.paused;
-      if (_isolateSendPorts.containsKey(id)) {
-          _isolateSendPorts[id]!.send('cancel');
+    try {
+      final task = _tasks.firstWhere((t) => t.id == id);
+      if (task.status == DownloadStatus.downloading) {
+        task.status = DownloadStatus.paused;
+        if (_isolateSendPorts.containsKey(id)) {
+            _isolateSendPorts[id]!.send('cancel');
+        }
+        _cleanupIsolate(id);
+        _notificationService.cancelNotification(task.taskId.hashCode);
+        _sortTasks();
+        notifyListeners();
+        
+        // Slot freed, process queue
+        Future.delayed(const Duration(milliseconds: 100), _processDownloadQueue);
+      } else if (task.status == DownloadStatus.pending) {
+        task.status = DownloadStatus.paused;
+        _sortTasks();
+        notifyListeners();
       }
-      _cleanupIsolate(id);
-      _notificationService.cancelNotification(task.taskId.hashCode);
-      notifyListeners();
-    }
+    } catch (_) {}
   }
 
   void resumeTask(String id) {
-    final task = _tasks.firstWhere((t) => t.id == id);
-    if (task.status == DownloadStatus.paused || 
-        task.status == DownloadStatus.failed || 
-        task.status == DownloadStatus.canceled) {
-        _executeDownload(task);
-    }
+    try {
+      final task = _tasks.firstWhere((t) => t.id == id);
+      if (task.status == DownloadStatus.paused || 
+          task.status == DownloadStatus.failed || 
+          task.status == DownloadStatus.canceled) {
+          
+          task.status = DownloadStatus.pending;
+          _sortTasks();
+          notifyListeners();
+          _processDownloadQueue();
+      }
+    } catch (_) {}
   }
 
   void cancelTask(String id) {
-    final task = _tasks.firstWhere((t) => t.id == id);
-    if (task.status == DownloadStatus.downloading) {
-      task.status = DownloadStatus.canceled;
-      if (_isolateSendPorts.containsKey(id)) {
-          _isolateSendPorts[id]!.send('cancel');
+    try {
+      final task = _tasks.firstWhere((t) => t.id == id);
+      if (task.status == DownloadStatus.downloading) {
+        task.status = DownloadStatus.canceled;
+        if (_isolateSendPorts.containsKey(id)) {
+            _isolateSendPorts[id]!.send('cancel');
+        }
+        _cleanupIsolate(id);
+        
+        // Slot freed
+        Future.delayed(const Duration(milliseconds: 100), _processDownloadQueue);
+      } else {
+        task.status = DownloadStatus.canceled;
       }
-      _cleanupIsolate(id);
-    } else {
-      task.status = DownloadStatus.canceled;
-    }
-    
-    _notificationService.cancelNotification(task.taskId.hashCode);
-    notifyListeners();
+      
+      _notificationService.cancelNotification(task.taskId.hashCode);
+      _sortTasks();
+      notifyListeners();
+    } catch (_) {}
   }
   
   void removeTask(String id) {
       cancelTask(id);
       _tasks.removeWhere((t) => t.id == id);
       try {
-        final f = File(_tasks.firstWhere((t) => t.id == id).savePath);
+        // Option: delete file? No, just remove from list usually.
+        // But if partial exists...
       } catch(_) {}
       notifyListeners();
   }
@@ -326,13 +418,11 @@ class DownloadProvider with ChangeNotifier {
       progress: progress,
       maxProgress: 100,
     ).catchError((e) {
-         if (kDebugMode) print("Notification update error: $e");
     });
   }
   
   String _formatBytes(int bytes) {
     if (bytes <= 0) return "0 B";
-    const suffixes = ["B", "KB", "MB", "GB", "TB"];
     if (bytes < 1024) return "$bytes B";
     if (bytes < 1024 * 1024) return "${(bytes / 1024).toStringAsFixed(1)} KB";
     if (bytes < 1024 * 1024 * 1024) return "${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB";
@@ -361,6 +451,11 @@ class DownloadProvider with ChangeNotifier {
        }
   }
 
+  /// Check if a task is "active" (either downloading or waiting in queue)
+  bool isTaskActive(DownloadStatus status) {
+    return status == DownloadStatus.downloading || status == DownloadStatus.pending;
+  }
+
   void deleteCheckedTasks() {
       final toRemove = _tasks.where((t) => t.isChecked).map((t) => t.id).toList();
       for (var id in toRemove) {
@@ -384,7 +479,7 @@ class DownloadProvider with ChangeNotifier {
   }
 
   void pauseCheckedTasks() {
-    final toPause = _tasks.where((t) => t.isChecked && t.status == DownloadStatus.downloading).map((t) => t.id).toList();
+    final toPause = _tasks.where((t) => t.isChecked && (t.status == DownloadStatus.downloading || t.status == DownloadStatus.pending)).map((t) => t.id).toList();
     for (var id in toPause) {
       pauseTask(id);
     }
@@ -472,10 +567,21 @@ Future<void> _downloadWorker(DownloadWorkerArgs args) async {
 
     final file = File(partPath);
     IOSink sink;
+
+    if (FileSystemEntity.typeSync(partPath) == FileSystemEntityType.directory) {
+       try { Directory(partPath).deleteSync(recursive: true); } catch(_) {}
+    }
+
     if (startByte > 0 && response.statusCode == 206) {
        sink = file.openWrite(mode: FileMode.append);
     } else {
        startByte = 0;
+       try {
+         if (file.existsSync()) {
+           file.deleteSync();
+         }
+       } catch (e) {
+       }
        sink = file.openWrite(mode: FileMode.write);
     }
 

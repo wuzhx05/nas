@@ -174,9 +174,6 @@ class FileBrowserProvider with ChangeNotifier {
   /// 
   /// [path] 目录路径
   Future<void> navigateToDirectory(String path) async {
-    if (kDebugMode) {
-      print('导航到目录: $path (当前路径: $_currentPath)');
-    }
     
     // 服务器返回的路径已经是完整路径，直接使用
     // 只需要移除开头和结尾的斜杠进行标准化
@@ -190,10 +187,6 @@ class FileBrowserProvider with ChangeNotifier {
     // 移除结尾的斜杠
     if (fullPath.endsWith('/')) {
       fullPath = fullPath.substring(0, fullPath.length - 1);
-    }
-    
-    if (kDebugMode) {
-      print('标准化后的路径: $fullPath');
     }
     
     await browseDirectory(path: fullPath);

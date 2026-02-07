@@ -369,9 +369,6 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
           },
           onDoubleTap: item.isDirectory
               ? () {
-                  if (kDebugMode) {
-                    print('点击目录: ${item.name}, 路径: ${item.path}');
-                  }
                   provider.navigateToDirectory(item.path);
                 }
               : null,

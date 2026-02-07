@@ -21,4 +21,9 @@ class MTLSCacheManager extends CacheManager {
       ),
     ),
   );
+
+  /// Clear all cached images (thumbnails + previews)
+  Future<void> clearAllCache() async {
+    await emptyCache();
+  }
 }

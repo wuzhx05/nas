@@ -69,6 +69,7 @@ async fn main() -> std::io::Result<()> {
             .route("/api/browse", web::get().to(handlers::browse_files))
             .route("/api/download", web::get().to(handlers::download_file))
             .route("/api/thumbnail", web::get().to(handlers::get_thumbnail))
+            .route("/api/preview", web::get().to(handlers::get_preview))
     })
     .on_connect(auth::on_connect)
     .bind_rustls_0_23("0.0.0.0:8443", config)?

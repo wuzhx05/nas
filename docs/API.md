@@ -271,6 +271,41 @@ curl -o "my-document.pdf" "http://localhost:8080/api/download?path=/coursewares/
 }
 ```
 
+
+### 获取缩略图
+
+获取图片文件的缩略图预览，仅支持图片类型。
+
+**请求方式**
+
+```http
+GET /api/thumbnail?path={file_path}
+```
+
+**查询参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| path | string | 是 | 图片文件的完整虚拟路径 |
+
+**响应**
+
+- **成功**：返回 JPG 格式图片流
+- **Content-Type**：`image/jpeg`
+- **Cache-Control**：`public, max-age=31536000`（强缓存）
+
+**接口说明**
+
+- 自动识别并处理 EXIF 旋转信息（支持全部1-8种情况）
+- 生成的缩略图会被服务端缓存，无需重复生成
+- 若文件不是图片或不支持，返回 400 错误
+
+**示例**
+
+```bash
+curl "http://localhost:8080/api/thumbnail?path=/photos/vacation.jpg" > thumb.jpg
+```
+
 ---
 
 ## 虚拟目录系统

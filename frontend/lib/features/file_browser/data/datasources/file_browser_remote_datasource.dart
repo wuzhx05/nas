@@ -41,14 +41,6 @@ class FileBrowserRemoteDataSource {
       // 确保路径使用正斜杠分隔符，服务器期望这种格式
       final normalizedPath = path.replaceAll('\\', '/');
       queryParameters['path'] = normalizedPath;
-      
-      if (kDebugMode) {
-        print('发送浏览请求 - 完整路径: "$normalizedPath"');
-      }
-    } else {
-      if (kDebugMode) {
-        print('发送浏览请求 - 根目录');
-      }
     }
     
     final response = await networkClient.get(

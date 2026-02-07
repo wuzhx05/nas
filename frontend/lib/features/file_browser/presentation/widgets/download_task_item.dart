@@ -82,7 +82,7 @@ class DownloadTaskItem extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (task.status == DownloadStatus.downloading)
+        if (task.status == DownloadStatus.downloading || task.status == DownloadStatus.pending)
           IconButton(
             icon: const Icon(Icons.pause, color: Colors.amber),
             onPressed: () => provider.pauseTask(task.id),
@@ -103,7 +103,7 @@ class DownloadTaskItem extends StatelessWidget {
   String _getStatusText(DownloadTask task) {
     switch (task.status) {
       case DownloadStatus.pending:
-        return '等待中...';
+        return '排队中...';
       case DownloadStatus.downloading:
         return '${(task.progress * 100).toStringAsFixed(1)}%';
       case DownloadStatus.paused:
@@ -125,6 +125,8 @@ class DownloadTaskItem extends StatelessWidget {
         return Colors.red;
       case DownloadStatus.paused:
         return Colors.amber;
+      case DownloadStatus.pending:
+        return Colors.blue;
       default:
         return Colors.grey;
     }

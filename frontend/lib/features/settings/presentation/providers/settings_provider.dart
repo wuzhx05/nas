@@ -4,6 +4,7 @@ import 'package:flutter/painting.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as path;
 import '../../../../config/app_config.dart';
+import '../../../../core/network/mtls_cache_manager.dart';
 import '../../../../core/services/security_service.dart';
 
 /// 设置状态管理类
@@ -81,14 +82,7 @@ class SettingsProvider with ChangeNotifier {
       
       _isInitialized = true;
       notifyListeners();
-      
-      if (kDebugMode) {
-        print('设置初始化成功: 服务器=$_serverAddress:$_serverPort, 下载路径=$_downloadPath');
-      }
     } catch (e) {
-      if (kDebugMode) {
-        print('加载设置失败: $e');
-      }
       // 即使加载失败，也标记为已初始化，使用默认值
       _isInitialized = true;
       notifyListeners();
@@ -105,10 +99,16 @@ class SettingsProvider with ChangeNotifier {
     }
   }
 
-  /// 清除图片缓存
-  void clearImageCache() {
+  /// 清除图片缓存 (内存 + 磁盘)
+  Future<void> clearImageCache() async {
+    // Clear in-memory image cache
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
+    // Clear disk cache (MTLSCacheManager stores thumbnails/previews for 7 days)
+    try {
+      await MTLSCacheManager().clearAllCache();
+    } catch (e) {
+    }
     notifyListeners();
   }
 
@@ -287,9 +287,6 @@ class SettingsProvider with ChangeNotifier {
         await prefs.setString(_downloadPathKey, _downloadPath);
         
         // 强制提交更改
-        if (kDebugMode) {
-          print('Web端设置保存: 服务器=$_serverAddress:$_serverPort, 下载路径=$_downloadPath');
-        }
       } else {
         await Future.wait([
           prefs.setString(_serverAddressKey, _serverAddress),
@@ -301,15 +298,8 @@ class SettingsProvider with ChangeNotifier {
       // 更新AppConfig中的服务器配置
       AppConfig.instance.setCustomServerConfig(_serverAddress, _serverPort);
       
-      if (kDebugMode) {
-        print('设置保存成功');
-      }
-      
       return true;
     } catch (e) {
-      if (kDebugMode) {
-        print('保存设置失败: $e');
-      }
       return false;
     } finally {
       _isSaving = false;

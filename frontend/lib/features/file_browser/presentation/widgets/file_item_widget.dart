@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/utils/date_utils.dart';
 import '../../domain/entities/file_item_entity.dart';
+import '../screens/photo_viewer_screen.dart';
 
 /// 文件项组件
 /// 
@@ -59,7 +60,27 @@ class FileItemWidget extends StatelessWidget {
       ),
       color: isSelected ? theme.colorScheme.secondaryContainer : null,
       child: InkWell(
-        onTap: isSelectionMode ? () => onSelected?.call(!isSelected) : onTap,
+        onTap: () {
+          if (isSelectionMode) {
+            onSelected?.call(!isSelected);
+            return;
+          }
+          if (item.isDirectory) {
+            onTap?.call();
+            return;
+          }
+          if (item.isImage) {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => PhotoViewerScreen(item: item),
+              ),
+            );
+            return;
+          }
+           ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Cannot open ${item.name}')),
+          );
+        },
         onDoubleTap: isSelectionMode ? null : onDoubleTap,
         onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(Numbers.defaultBorderRadius),
