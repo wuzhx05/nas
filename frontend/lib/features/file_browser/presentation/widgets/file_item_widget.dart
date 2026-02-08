@@ -65,21 +65,7 @@ class FileItemWidget extends StatelessWidget {
             onSelected?.call(!isSelected);
             return;
           }
-          if (item.isDirectory) {
-            onTap?.call();
-            return;
-          }
-          if (item.isImage) {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => PhotoViewerScreen(item: item),
-              ),
-            );
-            return;
-          }
-           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Cannot open ${item.name}')),
-          );
+          onTap?.call();
         },
         onDoubleTap: isSelectionMode ? null : onDoubleTap,
         onLongPress: onLongPress,

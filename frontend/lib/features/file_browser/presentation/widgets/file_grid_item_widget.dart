@@ -38,21 +38,6 @@ class FileGridItemWidget extends StatelessWidget {
           onSelected?.call(!isSelected);
           return;
         }
-
-        if (item.isDirectory) {
-          onTap?.call();
-          return;
-        }
-
-        if (item.isImage) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) => PhotoViewerScreen(item: item),
-            ),
-          );
-          return;
-        }
-
         onTap?.call();
       },
       onLongPress: onLongPress,

@@ -12,6 +12,9 @@ import '../widgets/error_display_widget.dart';
 import '../widgets/file_item_widget.dart';
 import '../widgets/file_grid_item_widget.dart';
 import 'download_list_screen.dart';
+import 'photo_viewer_screen.dart';
+import '../../domain/entities/file_item_entity.dart';
+
 
 /// 文件浏览器主屏幕
 /// 
@@ -338,7 +341,15 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
               : null,
           onTap: () {
             if (provider.isSelectionMode) {
-                provider.toggleSelection(item.path);
+              provider.toggleSelection(item.path);
+              return;
+            }
+            if (item.isDirectory) {
+              provider.navigateToDirectory(item.path);
+              return;
+            }
+            if (item.isImage) {
+              _openGallery(context, provider, item);
             }
           },
           onLongPress: () {
@@ -375,9 +386,15 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
           onTap: () {
             // 如果在选择模式，单击也是切换选择
             if (provider.isSelectionMode) {
-                provider.toggleSelection(item.path);
-            } else {
-                // 原有的单击逻辑，暂无
+              provider.toggleSelection(item.path);
+              return;
+            }
+            if (item.isDirectory) {
+              provider.navigateToDirectory(item.path);
+              return;
+            }
+            if (item.isImage) {
+              _openGallery(context, provider, item);
             }
           },
           onMoreTap: () {
@@ -394,6 +411,22 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
     );
   }
   
+  void _openGallery(BuildContext context, FileBrowserProvider provider, FileItemEntity currentItem) {
+    final images = provider.items.where((e) => e.isImage).toList();
+    final initialIndex = images.indexOf(currentItem);
+
+    if (initialIndex != -1) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => PhotoViewerScreen(
+            galleryItems: images,
+            initialIndex: initialIndex,
+          ),
+        ),
+      );
+    }
+  }
+
   /// 显示文件项上下文菜单
   void _showItemContextMenu(BuildContext context, dynamic item) {
     showModalBottomSheet(
