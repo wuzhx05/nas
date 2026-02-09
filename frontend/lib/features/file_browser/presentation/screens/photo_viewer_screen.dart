@@ -33,10 +33,14 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   late int _currentIndex;
   final Map<int, PhotoViewController> _controllers = {};
   final Map<int, StreamSubscription> _scaleSubscriptions = {};
+  final Map<int, double> _baseScales = {};
   final FocusNode _focusNode = FocusNode();
   bool _isZoomed = false;
-  // 用于自定义下拉关闭手势
-  double _verticalDragStart = 0;
+
+  // Pull-to-close gesture tracking (via Listener, not GestureDetector)
+  int? _dismissPointerId;
+  Offset _dismissStartPos = Offset.zero;
+  bool _isDismissActive = false;
   double _verticalDragOffset = 0;
 
   @override
@@ -73,13 +77,18 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
     if (!_controllers.containsKey(index)) {
       final controller = PhotoViewController();
       _controllers[index] = controller;
-      // 监听缩放状态变化，确保双击还原等操作也能更新 _isZoomed
+      // 监听缩放状态变化，跟踪 base scale 和 _isZoomed
       _scaleSubscriptions[index] = controller.outputStateStream.listen((state) {
-        final zoomed = state.scale != null && state.scale! > 1.01;
-        if (index == _currentIndex && zoomed != _isZoomed) {
-          setState(() {
-            _isZoomed = zoomed;
-          });
+        if (state.scale != null) {
+          // 记录初始缩放比例（contained scale）
+          _baseScales[index] ??= state.scale!;
+          final baseScale = _baseScales[index]!;
+          final zoomed = state.scale! > baseScale * 1.05;
+          if (index == _currentIndex && zoomed != _isZoomed) {
+            setState(() {
+              _isZoomed = zoomed;
+            });
+          }
         }
       });
     }
@@ -133,28 +142,129 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   }
 
   void _zoomIn() {
-    setState(() {
-      final controller = _getController(_currentIndex);
-      final currentScale = controller.scale ?? 1.0;
-      final newScale = (currentScale * 1.2).clamp(0.1, 5.0);
-      controller.scale = newScale;
-    });
+    final controller = _getController(_currentIndex);
+    final currentScale = controller.scale ?? 1.0;
+    final newScale = (currentScale * 1.3).clamp(0.01, 10.0);
+    controller.scale = newScale;
   }
 
   void _zoomOut() {
-    setState(() {
-      final controller = _getController(_currentIndex);
-      final currentScale = controller.scale ?? 1.0;
-      final newScale = (currentScale / 1.2).clamp(0.1, 5.0);
-      controller.scale = newScale;
-    });
+    final controller = _getController(_currentIndex);
+    final currentScale = controller.scale ?? 1.0;
+    final baseScale = _baseScales[_currentIndex] ?? 1.0;
+    final newScale = (currentScale / 1.3).clamp(baseScale, 10.0);
+    controller.scale = newScale;
   }
 
   void _resetZoom() {
+    final controller = _getController(_currentIndex);
+    final baseScale = _baseScales[_currentIndex];
+    controller.updateMultiple(scale: baseScale, position: Offset.zero);
+  }
+
+  // ---- Pull-to-close handlers (Listener-based, no gesture arena conflict) ----
+
+  void _onPointerDown(PointerDownEvent event) {
+    // 如果已有追踪的指针，取消 dismiss（多指触控场景）
+    if (_dismissPointerId != null) {
+      _cancelDismiss();
+      return;
+    }
+    if (!_isZoomed) {
+      _dismissPointerId = event.pointer;
+      _dismissStartPos = event.position;
+      _isDismissActive = false;
+    }
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _dismissPointerId) return;
+    if (_isZoomed) {
+      _cancelDismiss();
+      return;
+    }
+
+    final delta = event.position - _dismissStartPos;
+
+    if (!_isDismissActive) {
+      if (delta.distance < 15) return; // 等待足够的移动量
+      // 判断：主要向下的垂直拖动才触发 dismiss
+      if (delta.dy > 0 && delta.dy.abs() > delta.dx.abs()) {
+        _isDismissActive = true;
+      } else {
+        _dismissPointerId = null;
+        return;
+      }
+    }
+
     setState(() {
-      final controller = _getController(_currentIndex);
-      controller.scale = null; // Reset to initial scale
+      _verticalDragOffset = delta.dy.clamp(0.0, double.infinity);
     });
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.pointer != _dismissPointerId) return;
+    if (_isDismissActive && _verticalDragOffset > 100) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _verticalDragOffset = 0;
+      });
+    }
+    _dismissPointerId = null;
+    _isDismissActive = false;
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    if (event.pointer == _dismissPointerId) {
+      _cancelDismiss();
+    }
+  }
+
+  void _cancelDismiss() {
+    if (_verticalDragOffset > 0) {
+      setState(() {
+        _verticalDragOffset = 0;
+      });
+    }
+    _dismissPointerId = null;
+    _isDismissActive = false;
+  }
+
+  // ---- Scroll wheel zoom with focal point ----
+
+  void _handleScrollZoom(PointerScrollEvent event) {
+    final controller = _getController(_currentIndex);
+    final oldScale = controller.scale ?? 1.0;
+    final baseScale = _baseScales[_currentIndex] ?? 1.0;
+
+    double newScale;
+    if (event.scrollDelta.dy > 0) {
+      newScale = oldScale / 1.15; // zoom out
+    } else {
+      newScale = oldScale * 1.15; // zoom in
+    }
+    newScale = newScale.clamp(baseScale, 10.0);
+    if (newScale == oldScale) return;
+
+    // 焦点缩放：让光标指向的图片位置不动
+    final RenderBox? box = context.findRenderObject() as RenderBox?;
+    if (box != null) {
+      final viewportSize = box.size;
+      final viewportCenter =
+          Offset(viewportSize.width / 2, viewportSize.height / 2);
+      final localCursor = box.globalToLocal(event.position);
+      final cursorFromCenter = localCursor - viewportCenter;
+
+      final ratio = newScale / oldScale;
+      final oldPos = controller.position;
+      final newPos =
+          cursorFromCenter + (oldPos - cursorFromCenter) * ratio;
+
+      controller.updateMultiple(scale: newScale, position: newPos);
+    } else {
+      controller.scale = newScale;
+    }
   }
 
   @override
@@ -193,77 +303,46 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
         child: Listener(
           onPointerSignal: (event) {
             if (event is PointerScrollEvent) {
-              final controller = _getController(_currentIndex);
-              final double zoomFactor = 0.1;
-              final double newScale = (controller.scale ?? 1.0) -
-                  (event.scrollDelta.dy > 0 ? zoomFactor : -zoomFactor);
-              if (newScale >= 0.1 && newScale <= 5.0) {
-                controller.scale = newScale;
-              }
+              _handleScrollZoom(event);
             }
           },
-          child: GestureDetector(
-            onVerticalDragStart: _isZoomed
-                ? null
-                : (details) {
-                    _verticalDragStart = details.globalPosition.dy;
-                    _verticalDragOffset = 0;
-                  },
-            onVerticalDragUpdate: _isZoomed
-                ? null
-                : (details) {
-                    setState(() {
-                      _verticalDragOffset =
-                          details.globalPosition.dy - _verticalDragStart;
-                      // 只允许下拉（正方向）
-                      if (_verticalDragOffset < 0) _verticalDragOffset = 0;
-                    });
-                  },
-            onVerticalDragEnd: _isZoomed
-                ? null
-                : (details) {
-                    if (_verticalDragOffset > 100) {
-                      Navigator.of(context).pop();
-                    } else {
-                      setState(() {
-                        _verticalDragOffset = 0;
-                      });
-                    }
-                  },
-            child: AnimatedContainer(
-              duration: _verticalDragOffset == 0
-                  ? const Duration(milliseconds: 200)
-                  : Duration.zero,
-              transform: Matrix4.translationValues(0, _verticalDragOffset, 0),
-              child: Opacity(
-                opacity: (1 - (_verticalDragOffset / 400)).clamp(0.3, 1.0),
-                child: PhotoViewGallery.builder(
-                  scrollPhysics: const BouncingScrollPhysics(),
-                  builder: (BuildContext context, int index) {
-                    final item = widget.galleryItems[index];
-                    final String previewUrl =
-                        '$serverUrl/api/preview?path=${Uri.encodeComponent(item.path)}';
-                    final String originalUrl =
-                        '$serverUrl/api/download?path=${Uri.encodeComponent(item.path)}&inline=true';
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerUp,
+          onPointerCancel: _onPointerCancel,
+          child: AnimatedContainer(
+            duration: _verticalDragOffset == 0
+                ? const Duration(milliseconds: 200)
+                : Duration.zero,
+            transform: Matrix4.translationValues(0, _verticalDragOffset, 0),
+            child: Opacity(
+              opacity: (1 - (_verticalDragOffset / 400)).clamp(0.3, 1.0),
+              child: PhotoViewGallery.builder(
+                scrollPhysics: const BouncingScrollPhysics(),
+                builder: (BuildContext context, int index) {
+                  final item = widget.galleryItems[index];
+                  final String previewUrl =
+                      '$serverUrl/api/preview?path=${Uri.encodeComponent(item.path)}';
+                  final String originalUrl =
+                      '$serverUrl/api/download?path=${Uri.encodeComponent(item.path)}&inline=true';
 
-                    return PhotoViewGalleryPageOptions.customChild(
-                      child: _ProgressiveImage(
-                        previewUrl: previewUrl,
-                        originalUrl: originalUrl,
-                      ),
-                      initialScale: PhotoViewComputedScale.contained,
-                      minScale: PhotoViewComputedScale.contained,
-                      maxScale: PhotoViewComputedScale.covered * 2.5,
-                      heroAttributes: PhotoViewHeroAttributes(tag: item.path),
-                      controller: _getController(index),
-                    );
-                  },
-                  itemCount: widget.galleryItems.length,
-                  backgroundDecoration:
-                      const BoxDecoration(color: Colors.black),
-                  pageController: _pageController,
-                  onPageChanged: _onPageChanged,
-                ),
+                  return PhotoViewGalleryPageOptions.customChild(
+                    child: _ProgressiveImage(
+                      previewUrl: previewUrl,
+                      originalUrl: originalUrl,
+                    ),
+                    initialScale: PhotoViewComputedScale.contained,
+                    minScale: PhotoViewComputedScale.contained,
+                    maxScale: PhotoViewComputedScale.covered * 8,
+                    heroAttributes: PhotoViewHeroAttributes(tag: item.path),
+                    controller: _getController(index),
+                  );
+                },
+                itemCount: widget.galleryItems.length,
+                backgroundDecoration:
+                    const BoxDecoration(color: Colors.black),
+                pageController: _pageController,
+                onPageChanged: _onPageChanged,
               ),
             ),
           ),
