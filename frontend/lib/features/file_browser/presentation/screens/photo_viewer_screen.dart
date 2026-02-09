@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import '../../../../config/app_config.dart';
 import '../../../../core/network/mtls_cache_manager.dart';
+import '../../../../core/network/original_cache_manager.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../domain/entities/file_item_entity.dart';
 
@@ -239,45 +241,24 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
                   scrollPhysics: const BouncingScrollPhysics(),
                   builder: (BuildContext context, int index) {
                     final item = widget.galleryItems[index];
-                    final String imageUrl =
+                    final String previewUrl =
                         '$serverUrl/api/preview?path=${Uri.encodeComponent(item.path)}';
+                    final String originalUrl =
+                        '$serverUrl/api/download?path=${Uri.encodeComponent(item.path)}&inline=true';
 
-                    return PhotoViewGalleryPageOptions(
-                      imageProvider: CachedNetworkImageProvider(
-                        imageUrl,
-                        cacheManager: MTLSCacheManager(),
+                    return PhotoViewGalleryPageOptions.customChild(
+                      child: _ProgressiveImage(
+                        previewUrl: previewUrl,
+                        originalUrl: originalUrl,
                       ),
                       initialScale: PhotoViewComputedScale.contained,
                       minScale: PhotoViewComputedScale.contained,
                       maxScale: PhotoViewComputedScale.covered * 2.5,
                       heroAttributes: PhotoViewHeroAttributes(tag: item.path),
                       controller: _getController(index),
-                      errorBuilder: (context, error, stackTrace) => Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.broken_image,
-                                color: Colors.white, size: 50),
-                            const SizedBox(height: 8),
-                            const Text(
-                              'Failed to load image',
-                              style: TextStyle(color: Colors.white70),
-                            ),
-                          ],
-                        ),
-                      ),
                     );
                   },
                   itemCount: widget.galleryItems.length,
-                  loadingBuilder: (context, event) => Center(
-                    child: CircularProgressIndicator(
-                      value: event == null
-                          ? null
-                          : event.cumulativeBytesLoaded /
-                              (event.expectedTotalBytes ?? 1),
-                      color: Colors.white,
-                    ),
-                  ),
                   backgroundDecoration:
                       const BoxDecoration(color: Colors.black),
                   pageController: _pageController,
@@ -288,6 +269,140 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Progressive image loader: shows preview first, then loads original in background.
+class _ProgressiveImage extends StatefulWidget {
+  final String previewUrl;
+  final String originalUrl;
+
+  const _ProgressiveImage({
+    required this.previewUrl,
+    required this.originalUrl,
+  });
+
+  @override
+  State<_ProgressiveImage> createState() => _ProgressiveImageState();
+}
+
+class _ProgressiveImageState extends State<_ProgressiveImage> {
+  File? _originalFile;
+  bool _loadingOriginal = false;
+  bool _showHdBadge = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+  }
+
+  /// Called after preview is loaded; starts downloading the original.
+  void _onPreviewLoaded() {
+    if (_loadingOriginal || _originalFile != null) return;
+    _loadingOriginal = true;
+    _fetchOriginal();
+  }
+
+  Future<void> _fetchOriginal() async {
+    try {
+      final file = await OriginalCacheManager().getSingleFile(widget.originalUrl);
+      if (mounted) {
+        setState(() {
+          _originalFile = file;
+          _showHdBadge = true;
+        });
+        // Auto-hide the badge after 2 seconds
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) {
+            setState(() {
+              _showHdBadge = false;
+            });
+          }
+        });
+      }
+    } catch (e) {
+      // Original failed to load — just keep showing preview, no error to user
+      debugPrint('Original image load failed: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Layer 1: always show preview as base
+        CachedNetworkImage(
+          imageUrl: widget.previewUrl,
+          cacheManager: MTLSCacheManager(),
+          fit: BoxFit.contain,
+          placeholder: (context, url) => const Center(
+            child: CircularProgressIndicator(color: Colors.white),
+          ),
+          imageBuilder: (context, imageProvider) {
+            // Preview is ready — start loading original
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _onPreviewLoaded();
+            });
+            return Image(image: imageProvider, fit: BoxFit.contain);
+          },
+          errorWidget: (context, url, error) => Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.broken_image, color: Colors.white, size: 50),
+                const SizedBox(height: 8),
+                Text(
+                  'Failed to load image\n$error',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // Layer 2: original image overlaid on top when ready
+        if (_originalFile != null)
+          AnimatedOpacity(
+            opacity: 1.0,
+            duration: const Duration(milliseconds: 300),
+            child: Image.file(
+              _originalFile!,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
+          ),
+        // HD badge
+        Positioned(
+          bottom: 20,
+          right: 20,
+          child: AnimatedOpacity(
+            opacity: _showHdBadge ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 500),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.6),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white24),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.hd_outlined, color: Colors.white, size: 18),
+                  SizedBox(width: 4),
+                  Text(
+                    'Original',
+                    style: TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

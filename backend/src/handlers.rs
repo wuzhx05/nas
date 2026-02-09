@@ -18,6 +18,7 @@ pub struct AppState {}
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DownloadRequest {
     pub path: String,
+    pub inline: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -85,16 +86,19 @@ pub async fn download_file(
                 .and_then(|n| n.to_str())
                 .unwrap_or("download");
 
-            // 创建NamedFile并设置为下载附件
-            let named_file = NamedFile::open(full_path)
+            let mut named_file = NamedFile::open(full_path)
                 .map_err(|e| {
                     log::error!("Error opening file {}: {}", full_path.display(), e);
                     actix_web::error::ErrorInternalServerError("Failed to open file")
-                })?
-                .set_content_disposition(header::ContentDisposition {
+                })?;
+
+            // If inline is requested, do not set attachment
+            if query.inline != Some(true) {
+                named_file = named_file.set_content_disposition(header::ContentDisposition {
                     disposition: header::DispositionType::Attachment,
                     parameters: vec![header::DispositionParam::Filename(file_name.to_string())],
                 });
+            }
 
             Ok(named_file)
         }
