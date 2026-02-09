@@ -2,6 +2,7 @@ import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:http/http.dart' as http;
 import '../services/security_service.dart';
+import '../services/connection_manager.dart';
 import '../../features/file_browser/data/datasources/file_browser_remote_datasource.dart';
 
 import '../../features/file_browser/data/repositories/file_browser_repository_impl.dart';
@@ -72,6 +73,11 @@ class DependencyInjection {
           provider.initialize();
           return provider;
         },
+      ),
+      
+      // 连接管理器 - 智能选择最佳连接方式
+      ChangeNotifierProvider<ConnectionManager>(
+        create: (_) => ConnectionManager(),
       ),
       
       ChangeNotifierProxyProvider3<DownloadFileUseCase, BrowseFilesUseCase, SettingsProvider, DownloadProvider>(

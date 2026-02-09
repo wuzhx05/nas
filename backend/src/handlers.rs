@@ -1,9 +1,10 @@
-use actix_web::{web, HttpRequest, HttpResponse, Result, HttpMessage};
+use actix_web::{web, HttpRequest, HttpResponse, Result};
 use actix_files::NamedFile;
 use actix_web::http::header;
 use serde::{Deserialize, Serialize};
 use crate::directory::{Directory, FileItem, ROOT_DIRECTORY};
 use crate::auth::AuthUser;
+use crate::network;
 use std::hash::{Hash, Hasher};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -421,4 +422,10 @@ pub async fn browse_files(
             })))
         }
     }
+}
+
+/// GET /api/network-info - 返回服务器网络地址信息，供客户端发现直连地址
+pub async fn network_info() -> Result<HttpResponse> {
+    let info = network::get_network_info(8443);
+    Ok(HttpResponse::Ok().json(info))
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/services/connection_manager.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../providers/file_browser_provider.dart';
@@ -55,6 +56,12 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
     // 如果服务器已连接，开始浏览根目录
     if (provider.isServerConnected) {
       await provider.browseDirectory();
+      
+      // 启动智能连接管理器，自动发现最佳连接方式
+      if (mounted) {
+        final connectionManager = context.read<ConnectionManager>();
+        connectionManager.initialize();
+      }
     }
   }
   

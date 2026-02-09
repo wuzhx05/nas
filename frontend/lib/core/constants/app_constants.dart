@@ -41,6 +41,10 @@ class Strings {
   static const String noFilesFound = '此目录中没有找到文件';
   static const String connected = '已连接';
   static const String disconnected = '未连接';
+  static const String connectionModeLan = '局域网';
+  static const String connectionModeIpv6 = 'IPv6直连';
+  static const String connectionModeRelay = '中转';
+  static const String connectionModeUnknown = '检测中';
   
   // 错误信息
   static const String connectionError = '无法连接到服务器';

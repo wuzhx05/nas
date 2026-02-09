@@ -42,7 +42,11 @@ class MTLSClient extends http.BaseClient {
       // Write Request
       final buffer = StringBuffer();
       buffer.write('${request.method} ${url.path}${url.hasQuery ? '?${url.query}' : ''} HTTP/1.1\r\n');
-      buffer.write('Host: ${url.host}:${url.port}\r\n'); // Host header can be IP
+      // IPv6 地址需要用括号包裹
+      final hostHeader = url.host.contains(':')
+          ? '[${url.host}]:${url.port}'
+          : '${url.host}:${url.port}';
+      buffer.write('Host: $hostHeader\r\n'); // Host header can be IP
       buffer.write('Connection: close\r\n'); // Simple one-off connection
       
       request.headers.forEach((key, value) {

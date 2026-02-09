@@ -35,16 +35,33 @@ class AppConfig {
     _customServerAddress = null;
     _customServerPort = null;
   }
-  
-  /// 获取基础API URL
-  String get baseUrl {
-    // 如果有自定义配置，优先使用
+
+  /// 动态选定的 baseUrl（由 ConnectionManager 设置）
+  String? _dynamicBaseUrl;
+
+  /// 设置动态 baseUrl（由 ConnectionManager 自动选择）
+  void setDynamicBaseUrl(String url) {
+    _dynamicBaseUrl = url;
+  }
+
+  /// 清除动态 baseUrl，回退到配置值
+  void clearDynamicBaseUrl() {
+    _dynamicBaseUrl = null;
+  }
+
+  /// 配置的 baseUrl（从设置/身份证书中来，通常是中转地址）
+  String get configuredBaseUrl {
     if (_customServerAddress != null && _customServerPort != null) {
       return 'https://$_customServerAddress:$_customServerPort';
-    } else {
-      return 'https://${DefaultUrls.hostAddress}:${DefaultUrls.apiPort}';
     }
+    return 'https://${DefaultUrls.hostAddress}:${DefaultUrls.apiPort}';
   }
+
+  /// 实际使用的 baseUrl（动态 > 配置）
+  String get baseUrl => _dynamicBaseUrl ?? configuredBaseUrl;
+
+  /// 服务器监听端口
+  int get serverPort => _customServerPort ?? DefaultUrls.apiPort;
   
   /// API请求超时时间
   Duration get apiTimeout => const Duration(seconds: _defaultTimeoutSeconds);
@@ -76,6 +93,9 @@ class ApiEndpoints {
   
   /// 文件上传端点
   String get upload => '/api/upload';
+  
+  /// 服务器网络信息端点（用于直连发现）
+  String get networkInfo => '/api/network-info';
 }
 
 /// 应用信息配置类
