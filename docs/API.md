@@ -70,7 +70,39 @@ GET /health
 }
 ```
 
-### 2. 浏览文件
+### 2. 网络信息 (Network Info)
+
+获取服务器的网络接口地址，供客户端进行智能连接发现。
+
+**请求**
+
+```http
+GET /api/network-info
+```
+
+**响应**
+
+```json
+{
+  "ipv6_addresses": [
+    "240e:3b4:d03d:b870:bc4e:d1dc:811b:4586",
+    "240e:3b4:d03d:b870:ccca:66ca:8b4a:13f7"
+  ],
+  "ipv4_addresses": [
+    "192.168.1.22",
+    "192.168.25.1"
+  ],
+  "hostname": "nas-server",
+  "server_port": 8443
+}
+```
+
+- `ipv6_addresses`: 过滤后的全球单播 IPv6 地址。
+- `ipv4_addresses`: 过滤后的私有 IPv4 地址（局域网地址）。
+- `hostname`: 服务器主机名。
+- `server_port`: 服务运行端口。
+
+### 3. 浏览文件
 
 获取指定路径下的文件和目录列表。
 
