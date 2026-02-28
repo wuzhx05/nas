@@ -18,12 +18,17 @@ class BrowseResponseModel {
   
   /// 文件项列表
   final List<FileItemModel> items;
+
+  /// 当前用户是否对此目录有写权限
+  @JsonKey(name: 'is_writable', defaultValue: false)
+  final bool isWritable;
   
   /// 创建浏览响应模型
   const BrowseResponseModel({
     required this.currentPath,
     this.parentPath,
     required this.items,
+    this.isWritable = false,
   });
   
   /// 从JSON创建浏览响应模型
@@ -37,6 +42,7 @@ class BrowseResponseModel {
       currentPath: json['current_path'] as String,
       parentPath: json['parent_path'] as String?,
       items: items,
+      isWritable: json['is_writable'] as bool? ?? false,
     );
   }
   
@@ -46,6 +52,7 @@ class BrowseResponseModel {
       'current_path': currentPath,
       'parent_path': parentPath,
       'items': items.map((item) => item.toJson()).toList(),
+      'is_writable': isWritable,
     };
   }
   
@@ -59,6 +66,7 @@ class BrowseResponseModel {
       currentPath: entity.currentPath,
       parentPath: entity.parentPath,
       items: itemModels,
+      isWritable: entity.isWritable,
     );
   }
   
@@ -72,6 +80,7 @@ class BrowseResponseModel {
       currentPath: currentPath,
       parentPath: parentPath,
       items: itemEntities,
+      isWritable: isWritable,
     );
   }
   
@@ -80,11 +89,13 @@ class BrowseResponseModel {
     String? currentPath,
     String? parentPath,
     List<FileItemModel>? items,
+    bool? isWritable,
   }) {
     return BrowseResponseModel(
       currentPath: currentPath ?? this.currentPath,
       parentPath: parentPath ?? this.parentPath,
       items: items ?? this.items,
+      isWritable: isWritable ?? this.isWritable,
     );
   }
 }

@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -77,7 +76,7 @@ class MTLSClient extends http.BaseClient {
       // PER-REQUEST state for header parsing
       final List<int> requestBuffer = [];
 
-      final subscription = secureSocket.listen(
+      secureSocket.listen(
         (data) {
            if (!headerCompleter.isCompleted) {
              // Accumulate data for headers

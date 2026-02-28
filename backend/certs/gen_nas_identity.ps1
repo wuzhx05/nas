@@ -1,5 +1,5 @@
 param(
-    [string[]]$ServerUrls = @("https://192.168.1.17:8443", "https://154.12.31.232:8443", "https://nas.dgsysu.cn:8443"),
+    [string[]]$ServerUrls = @("https://172.18.148.214:8443", "https://192.168.1.17:8443", "https://154.12.31.232:8443", "https://nas.dgsysu.cn:8443"),
     [String]$Password = "123456",
     [string]$Username = "admin"
 )

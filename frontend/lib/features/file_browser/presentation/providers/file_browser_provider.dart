@@ -42,6 +42,9 @@ class FileBrowserProvider with ChangeNotifier {
   /// 服务器连接状态
   bool _isServerConnected = false;
 
+  /// 当前目录是否可写（由服务器根据用户权限返回）
+  bool _isCurrentDirWritable = false;
+
   /// 是否为网格视图 (默认为列表视图)
   bool _isGridView = false;
   
@@ -70,6 +73,9 @@ class FileBrowserProvider with ChangeNotifier {
   
   /// 获取服务器连接状态
   bool get isServerConnected => _isServerConnected;
+
+  /// 当前目录是否可写
+  bool get isCurrentDirWritable => _isCurrentDirWritable;
 
   /// 获取是否为网格视图
   bool get isGridView => _isGridView;
@@ -261,6 +267,7 @@ class FileBrowserProvider with ChangeNotifier {
     _items = response.items;
     _currentPath = response.currentPath;
     _parentPath = response.parentPath;
+    _isCurrentDirWritable = response.isWritable;
   }
   
   /// 设置加载状态

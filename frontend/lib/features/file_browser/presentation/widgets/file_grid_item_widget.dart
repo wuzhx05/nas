@@ -4,7 +4,6 @@ import 'package:cached_network_image/cached_network_image.dart';
 import '../../../../core/network/mtls_cache_manager.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../domain/entities/file_item_entity.dart';
-import '../screens/photo_viewer_screen.dart';
 
 class FileGridItemWidget extends StatelessWidget {
   final FileItemEntity item;

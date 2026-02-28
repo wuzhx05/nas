@@ -7,13 +7,17 @@ import '../../features/file_browser/data/datasources/file_browser_remote_datasou
 
 import '../../features/file_browser/data/repositories/file_browser_repository_impl.dart';
 import '../../features/file_browser/data/repositories/download_repository_impl.dart';
+import '../../features/file_browser/data/repositories/upload_repository_impl.dart';
 import '../../features/file_browser/domain/repositories/file_browser_repository.dart';
 import '../../features/file_browser/domain/repositories/download_repository.dart';
+import '../../features/file_browser/domain/repositories/upload_repository.dart';
 import '../../features/file_browser/domain/usecases/browse_files_usecase.dart';
 import '../../features/file_browser/domain/usecases/check_server_health_usecase.dart';
 import '../../features/file_browser/domain/usecases/download_file_usecase.dart';
+import '../../features/file_browser/domain/usecases/upload_file_usecase.dart';
 import '../../features/file_browser/presentation/providers/file_browser_provider.dart';
 import '../../features/file_browser/presentation/providers/download_provider.dart';
+import '../../features/file_browser/presentation/providers/upload_provider.dart';
 import '../../features/settings/presentation/providers/settings_provider.dart';
 
 /// 依赖注入配置类
@@ -51,6 +55,10 @@ class DependencyInjection {
           httpClient: httpClient,
         ),
       ),
+
+      Provider<UploadRepository>(
+        create: (_) => const UploadRepositoryImpl(),
+      ),
       
       // 用例
       ProxyProvider<FileBrowserRepository, BrowseFilesUseCase>(
@@ -63,6 +71,10 @@ class DependencyInjection {
       
       ProxyProvider<DownloadRepository, DownloadFileUseCase>(
         update: (_, repository, __) => DownloadFileUseCase(repository: repository),
+      ),
+
+      ProxyProvider<UploadRepository, UploadFileUseCase>(
+        update: (_, repository, __) => UploadFileUseCase(repository: repository),
       ),
       
       // 状态管理
@@ -93,6 +105,17 @@ class DependencyInjection {
           provider.downloadFileUseCase = downloadFileUseCase;
           provider.browseFilesUseCase = browseFilesUseCase;
           provider.customDownloadPath = settingsProvider.downloadPath;
+          return provider;
+        },
+      ),
+
+      ChangeNotifierProxyProvider<UploadFileUseCase, UploadProvider>(
+        create: (context) => UploadProvider(
+          uploadFileUseCase: Provider.of<UploadFileUseCase>(context, listen: false),
+        ),
+        update: (_, uploadFileUseCase, previous) {
+          final provider = previous ?? UploadProvider(uploadFileUseCase: uploadFileUseCase);
+          provider.uploadFileUseCase = uploadFileUseCase;
           return provider;
         },
       ),

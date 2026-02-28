@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/utils/date_utils.dart';
 import '../../domain/entities/file_item_entity.dart';
-import '../screens/photo_viewer_screen.dart';
 
 /// 文件项组件
 /// 

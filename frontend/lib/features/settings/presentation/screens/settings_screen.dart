@@ -340,8 +340,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                          icon: const Icon(Icons.file_upload),
                          label: const Text("导入身份配置 (.nas-config)"),
                          onPressed: () async {
-                           // Ask for password
-                           String password = "";
                            final pwdParams = await showDialog<String>(
                              context: context,
                              builder: (context) { 

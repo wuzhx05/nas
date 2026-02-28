@@ -1,8 +1,10 @@
 use actix_web::{web, HttpRequest, HttpResponse, Result};
 use actix_files::NamedFile;
 use actix_web::http::header;
+use actix_multipart::Multipart;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use crate::directory::{Directory, FileItem, ROOT_DIRECTORY};
+use crate::directory::{Directory, FileItem, RootDirectory};
 use crate::auth::AuthUser;
 use crate::network;
 use std::hash::{Hash, Hasher};
@@ -11,15 +13,18 @@ use std::fs;
 use std::path::Path;
 use image::{DynamicImage, imageops::FilterType};
 use std::io::Cursor;
+use tokio::io::AsyncWriteExt;
 use exif;
-
-/// 应用状态（目前为空）
-pub struct AppState {}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DownloadRequest {
     pub path: String,
     pub inline: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UploadRequest {
+    pub path: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -32,6 +37,54 @@ pub struct BrowseResponse {
     pub current_path: String,
     pub parent_path: Option<String>,
     pub items: Vec<FileItem>,
+    /// true when the authenticated user can write to this directory
+    pub is_writable: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UploadResponse {
+    pub uploaded: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+/// Extract authenticated user CN from mTLS connection data.
+fn extract_user_cn(req: &HttpRequest) -> Result<String> {
+    req.conn_data::<AuthUser>()
+        .map(|auth| auth.0.clone())
+        .ok_or_else(|| {
+            log::warn!("Access Denied: No mTLS identity found in connection data");
+            actix_web::error::ErrorForbidden("Access Denied: No Valid Certificate Identity")
+        })
+}
+
+/// Resolve a logical path to a readable real file's filesystem path.
+fn resolve_readable_file(path: &str, user_cn: &str, dir: &RootDirectory) -> Result<std::path::PathBuf> {
+    match dir.navigate(path) {
+        Some(Directory::Real(real_dir)) => {
+            if !real_dir.can_read(user_cn) {
+                return Err(actix_web::error::ErrorForbidden("Access Denied"));
+            }
+            if !real_dir.real_path.is_file() {
+                return Err(actix_web::error::ErrorBadRequest("Path is not a file"));
+            }
+            Ok(real_dir.real_path.clone())
+        }
+        Some(_) => Err(actix_web::error::ErrorNotFound("File not found or is virtual")),
+        None => Err(actix_web::error::ErrorNotFound("File not found")),
+    }
+}
+
+/// Read EXIF orientation value from raw image bytes (defaults to 1).
+fn read_exif_orientation(bytes: &[u8]) -> u32 {
+    exif::Reader::new()
+        .read_from_container(&mut Cursor::new(bytes))
+        .ok()
+        .and_then(|exif_data| {
+            exif_data
+                .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+                .and_then(|f| f.value.get_uint(0))
+        })
+        .unwrap_or(1)
 }
 
 /// 健康检查接口
@@ -51,23 +104,15 @@ pub async fn health_check() -> Result<HttpResponse> {
 pub async fn download_file(
     req: HttpRequest,
     query: web::Query<DownloadRequest>,
-    _data: web::Data<AppState>,
+    dir: web::Data<RootDirectory>,
 ) -> Result<NamedFile> {
-    
-    // Extract CN from connection data (populated by on_connect)
-    let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
-        auth_user.0.clone()
-    } else {
-        log::warn!("Access Denied: No mTLS identity found in connection data");
-        return Err(actix_web::error::ErrorForbidden("Access Denied: No Valid Certificate Identity"));
-    };
-    
+    let user_cn = extract_user_cn(&req)?;
     log::info!("Download request: {:?} by User: {}", query, user_cn);
     
     let path = &query.path;
     
     // 使用新的目录系统导航到文件
-    match ROOT_DIRECTORY.navigate(path) {
+    match dir.navigate(path) {
         Some(Directory::Real(real_dir)) => {
             // AUTHORIZATION CHECK
             if !real_dir.can_read(&user_cn) {
@@ -112,6 +157,93 @@ pub async fn download_file(
     }
 }
 
+/// 文件上传处理器
+/// 
+/// 1. 验证用户mTLS身份
+/// 2. 检查目标目录是否存在
+/// 3. 检查用户是否有写入权限
+/// 4. 保存上传文件（不覆盖已有文件）
+pub async fn upload_file(
+    req: HttpRequest,
+    query: web::Query<UploadRequest>,
+    mut payload: Multipart,
+    dir: web::Data<RootDirectory>,
+) -> Result<HttpResponse> {
+    let user_cn = extract_user_cn(&req)?;
+
+    let target_path = if query.path.trim().is_empty() {
+        "/"
+    } else {
+        query.path.as_str()
+    };
+
+    let (target_dir, logic_path) = match dir.navigate(target_path) {
+        Some(Directory::Real(real_dir)) => {
+            if !real_dir.can_write(&user_cn) {
+                return Err(actix_web::error::ErrorForbidden("Access Denied"));
+            }
+            if !real_dir.real_path.is_dir() {
+                return Err(actix_web::error::ErrorBadRequest("Path is not a directory"));
+            }
+            (real_dir.real_path.clone(), real_dir.logic_path.clone())
+        }
+        Some(_) => return Err(actix_web::error::ErrorBadRequest("Path is not a directory")),
+        None => return Err(actix_web::error::ErrorNotFound("Target directory not found")),
+    };
+
+    log::info!("Upload request to '{}' by User: {}", logic_path, user_cn);
+
+    let mut uploaded = Vec::new();
+    let mut skipped = Vec::new();
+
+    while let Some(item) = payload.next().await {
+        let mut field = item.map_err(|e| {
+            log::error!("Upload stream error: {}", e);
+            actix_web::error::ErrorBadRequest("Invalid upload stream")
+        })?;
+
+        let file_name = field
+            .content_disposition()
+            .get_filename()
+            .and_then(|name| Path::new(name).file_name())
+            .and_then(|name| name.to_str())
+            .map(|name| name.to_string());
+
+        let Some(file_name) = file_name else {
+            log::warn!("Skipping upload part without filename");
+            continue;
+        };
+
+        let file_path = target_dir.join(&file_name);
+        if file_path.exists() {
+            skipped.push(file_name);
+            continue;
+        }
+
+        let mut file = tokio::fs::File::create(&file_path)
+            .await
+            .map_err(|e| {
+                log::error!("Failed to create upload file {}: {}", file_path.display(), e);
+                actix_web::error::ErrorInternalServerError("Failed to create file")
+            })?;
+
+        while let Some(chunk) = field.next().await {
+            let data = chunk.map_err(|e| {
+                log::error!("Upload chunk error: {}", e);
+                actix_web::error::ErrorBadRequest("Invalid upload data")
+            })?;
+            file.write_all(&data).await.map_err(|e| {
+                log::error!("Failed writing upload file {}: {}", file_path.display(), e);
+                actix_web::error::ErrorInternalServerError("Failed to write file")
+            })?;
+        }
+
+        uploaded.push(file_name);
+    }
+
+    Ok(HttpResponse::Ok().json(UploadResponse { uploaded, skipped }))
+}
+
 fn apply_orientation(img: DynamicImage, orientation: u32) -> DynamicImage {
     use image::imageops;
     log::info!("Applying EXIF orientation: {} ({}x{})", orientation, img.width(), img.height());
@@ -153,188 +285,86 @@ fn apply_orientation(img: DynamicImage, orientation: u32) -> DynamicImage {
     }
 }
 
-/// 获取文件缩略图
-/// 
-/// 1. 验证权限
-/// 2. 检查缓存 (Hash(path + mtime))
-/// 3. 不存在则生成并缓存 (300x300 jpg)
+/// 生成（或返回缓存的）调整尺寸后的图片，供缩略图/预览图使用。
+///
+/// 1. 鉴权 + 路径解析
+/// 2. 以 Hash(path + mtime) 作为缓存键
+/// 3. 缓存未命中时，在阻塞线程池中读取、旋转、缩放并存储
+async fn generate_cached_image(
+    req: &HttpRequest,
+    dir: &RootDirectory,
+    path: &str,
+    cache_subdir: &str,
+    max_dimension: u32,
+    label: &str,
+) -> Result<NamedFile> {
+    let user_cn = extract_user_cn(req)?;
+    let real_path = resolve_readable_file(path, &user_cn, dir)?;
+
+    // Cache key from path + mtime
+    let metadata = fs::metadata(&real_path)?;
+    let mtime = metadata.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+    let mut hasher = DefaultHasher::new();
+    real_path.hash(&mut hasher);
+    format!("{:?}", mtime).hash(&mut hasher);
+    let hash = hasher.finish();
+
+    let cache_dir = Path::new("target/tmp").join(cache_subdir);
+    if !cache_dir.exists() {
+        fs::create_dir_all(&cache_dir)?;
+    }
+    let cached_path = cache_dir.join(format!("{:x}.jpg", hash));
+
+    if cached_path.exists() {
+        return Ok(NamedFile::open(&cached_path)?);
+    }
+
+    // Generate in blocking thread-pool
+    let out_path = cached_path.clone();
+    let label_owned = label.to_string();
+    let label_err = label.to_string();
+    web::block(move || {
+        let bytes = fs::read(&real_path)?;
+        let orientation = read_exif_orientation(&bytes);
+        let mut img = image::load_from_memory(&bytes).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, format!("Image load error: {}", e))
+        })?;
+
+        log::info!("{}: path={:?}, orientation={}, dims={}x{}", label_owned, real_path, orientation, img.width(), img.height());
+        img = apply_orientation(img, orientation);
+        log::info!("{} after orientation: {}x{}", label_owned, img.width(), img.height());
+
+        let resized = img.resize(max_dimension, max_dimension, FilterType::Triangle);
+        resized.save(&out_path).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, format!("Image save error: {}", e))
+        })?;
+        Ok::<_, std::io::Error>(())
+    })
+    .await
+    .map_err(|e| {
+        log::error!("Blocking error: {}", e);
+        actix_web::error::ErrorInternalServerError(format!("{} generation failed", label_err))
+    })??;
+
+    Ok(NamedFile::open(&cached_path)?)
+}
+
+/// 获取文件缩略图 (300×300)
 pub async fn get_thumbnail(
     req: HttpRequest,
     query: web::Query<DownloadRequest>,
+    dir: web::Data<RootDirectory>,
 ) -> Result<NamedFile> {
-    // Auth check
-    let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
-        auth_user.0.clone()
-    } else {
-        return Err(actix_web::error::ErrorForbidden("Access Denied"));
-    };
-
-    let path = &query.path;
-
-    // Resolve path
-    let real_path = match ROOT_DIRECTORY.navigate(path) {
-        Some(Directory::Real(real_dir)) => {
-            if !real_dir.can_read(&user_cn) {
-                    return Err(actix_web::error::ErrorForbidden("Access Denied"));
-            }
-            real_dir.real_path.clone()
-        },
-        _ => return Err(actix_web::error::ErrorNotFound("File not found or is virtual")),
-    };
-
-    if !real_path.is_file() {
-            return Err(actix_web::error::ErrorBadRequest("Path is not a file"));
-    }
-
-    // Generate Cache Key
-    let metadata = fs::metadata(&real_path)?;
-    let mtime = metadata.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-    
-    let mut hasher = DefaultHasher::new();
-    real_path.hash(&mut hasher);
-    format!("{:?}", mtime).hash(&mut hasher);
-    let hash = hasher.finish();
-
-    let cache_dir = Path::new("target/tmp/thumbs");
-    if !cache_dir.exists() {
-        fs::create_dir_all(cache_dir)?;
-    }
-    
-    let thumb_filename = format!("{:x}.jpg", hash);
-    let thumb_path = cache_dir.join(&thumb_filename);
-
-    if thumb_path.exists() {
-        return Ok(NamedFile::open(thumb_path)?);
-    }
-
-    // Generate Thumbnail (Blocking)
-    let real_path_clone = real_path.clone();
-    let thumb_path_clone = thumb_path.clone();
-
-    web::block(move || {
-        let bytes = fs::read(&real_path_clone)?;
-        
-        let mut img = image::load_from_memory(&bytes).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::Other, format!("Image load error: {}", e))
-        })?;
-
-        // Read EXIF orientation
-        let orientation = if let Ok(mut reader) = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes)) {
-            if let Some(field) = reader.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
-                field.value.get_uint(0).unwrap_or(1)
-            } else {
-                1
-            }
-        } else {
-            1
-        };
-
-        log::info!("Thumbnail: path={:?}, orientation={}, dims={}x{}", real_path_clone, orientation, img.width(), img.height());
-        img = apply_orientation(img, orientation);
-        log::info!("Thumbnail after orientation: {}x{}", img.width(), img.height());
-        
-        let thumb = img.resize(300, 300, FilterType::Triangle);
-        
-        thumb.save(&thumb_path_clone).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::Other, format!("Image save error: {}", e))
-        })?;
-        Ok::<_, std::io::Error>(())
-    }).await.map_err(|e| {
-            log::error!("Blocking error: {}", e);
-            actix_web::error::ErrorInternalServerError("Thumbnail generation failed")
-    })??;
-
-    Ok(NamedFile::open(thumb_path)?)
+    generate_cached_image(&req, &dir, &query.path, "thumbs", 300, "Thumbnail").await
 }
 
-/// 获取文件预览图 (1920x1920)
+/// 获取文件预览图 (1920×1920)
 pub async fn get_preview(
     req: HttpRequest,
     query: web::Query<DownloadRequest>,
+    dir: web::Data<RootDirectory>,
 ) -> Result<NamedFile> {
-    // Auth check
-    let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
-        auth_user.0.clone()
-    } else {
-        return Err(actix_web::error::ErrorForbidden("Access Denied"));
-    };
-
-    let path = &query.path;
-
-    // Resolve path
-    let real_path = match ROOT_DIRECTORY.navigate(path) {
-        Some(Directory::Real(real_dir)) => {
-            if !real_dir.can_read(&user_cn) {
-                    return Err(actix_web::error::ErrorForbidden("Access Denied"));
-            }
-            real_dir.real_path.clone()
-        },
-        _ => return Err(actix_web::error::ErrorNotFound("File not found or is virtual")),
-    };
-
-    if !real_path.is_file() {
-            return Err(actix_web::error::ErrorBadRequest("Path is not a file"));
-    }
-
-    // Generate Cache Key
-    let metadata = fs::metadata(&real_path)?;
-    let mtime = metadata.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-    
-    let mut hasher = DefaultHasher::new();
-    real_path.hash(&mut hasher);
-    format!("{:?}", mtime).hash(&mut hasher);
-    let hash = hasher.finish();
-
-    let cache_dir = Path::new("target/tmp/previews");
-    if !cache_dir.exists() {
-        fs::create_dir_all(cache_dir)?;
-    }
-    
-    let preview_filename = format!("{:x}.jpg", hash);
-    let preview_path = cache_dir.join(&preview_filename);
-
-    if preview_path.exists() {
-        return Ok(NamedFile::open(preview_path)?);
-    }
-
-    // Generate Preview (Blocking)
-    let real_path_clone = real_path.clone();
-    let preview_path_clone = preview_path.clone();
-
-    web::block(move || {
-        let bytes = fs::read(&real_path_clone)?;
-        
-        let mut img = image::load_from_memory(&bytes).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::Other, format!("Image load error: {}", e))
-        })?;
-
-        // Read EXIF orientation
-        let orientation = if let Ok(mut reader) = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes)) {
-            if let Some(field) = reader.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
-                field.value.get_uint(0).unwrap_or(1)
-            } else {
-                1
-            }
-        } else {
-            1
-        };
-
-        log::info!("Preview: path={:?}, orientation={}, dims={}x{}", real_path_clone, orientation, img.width(), img.height());
-        img = apply_orientation(img, orientation);
-        log::info!("Preview after orientation: {}x{}", img.width(), img.height());
-        
-        let preview = img.resize(1920, 1920, FilterType::Triangle);
-        
-        preview.save(&preview_path_clone).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::Other, format!("Image save error: {}", e))
-        })?;
-        Ok::<_, std::io::Error>(())
-    }).await.map_err(|e| {
-            log::error!("Blocking error: {}", e);
-            actix_web::error::ErrorInternalServerError("Preview generation failed")
-    })??;
-
-    Ok(NamedFile::open(preview_path)?)
+    generate_cached_image(&req, &dir, &query.path, "previews", 1920, "Preview").await
 }
 
 /// 文件浏览处理器
@@ -346,22 +376,13 @@ pub async fn get_preview(
 pub async fn browse_files(
     req: HttpRequest,
     query: web::Query<BrowseRequest>,
-    _data: web::Data<AppState>,
+    dir: web::Data<RootDirectory>,
 ) -> Result<HttpResponse> {
-    // Extract CN from connection data
-    let user_cn = if let Some(auth_user) = req.conn_data::<AuthUser>() {
-        auth_user.0.clone()
-    } else {
-        log::warn!("Access Denied: No mTLS identity found in connection data");
-        return Ok(HttpResponse::Forbidden().json(serde_json::json!({
-            "error": "Access Denied: No Valid Certificate Identity"
-        })));
-    };
-    
+    let user_cn = extract_user_cn(&req)?;
     log::info!("Browse request: {:?} by User: {}", query, user_cn);
     let path = query.path.as_deref().unwrap_or("");
-    
-    match ROOT_DIRECTORY.navigate(path) {
+
+    match dir.navigate(path) {
         Some(directory) => {
             // AUTHORIZATION CHECK
             if !directory.can_read(&user_cn) {
@@ -408,10 +429,13 @@ pub async fn browse_files(
                 }
             };
 
+            let is_writable = directory.can_write(&user_cn);
+
             let response = BrowseResponse {
                 current_path: path.to_string(),
                 parent_path,
                 items,
+                is_writable,
             };
 
             Ok(HttpResponse::Ok().json(response))

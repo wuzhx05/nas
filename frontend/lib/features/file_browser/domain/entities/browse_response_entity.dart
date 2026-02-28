@@ -12,12 +12,16 @@ class BrowseResponseEntity {
   
   /// 文件项列表
   final List<FileItemEntity> items;
+
+  /// 当前登录用户是否对此目录有写权限
+  final bool isWritable;
   
   /// 创建浏览响应实体
   const BrowseResponseEntity({
     required this.currentPath,
     this.parentPath,
     required this.items,
+    this.isWritable = false,
   });
   
   /// 获取路径段列表
@@ -61,6 +65,7 @@ class BrowseResponseEntity {
     return other is BrowseResponseEntity &&
            other.currentPath == currentPath &&
            other.parentPath == parentPath &&
+           other.isWritable == isWritable &&
            _listEquals(other.items, items);
   }
   
@@ -70,6 +75,7 @@ class BrowseResponseEntity {
     return Object.hash(
       currentPath,
       parentPath,
+      isWritable,
       Object.hashAll(items),
     );
   }
@@ -80,6 +86,7 @@ class BrowseResponseEntity {
     return 'BrowseResponseEntity{'
            'currentPath: $currentPath, '
            'parentPath: $parentPath, '
+           'isWritable: $isWritable, '
            'itemCount: ${items.length}'
            '}';
   }
@@ -89,11 +96,13 @@ class BrowseResponseEntity {
     String? currentPath,
     String? parentPath,
     List<FileItemEntity>? items,
+    bool? isWritable,
   }) {
     return BrowseResponseEntity(
       currentPath: currentPath ?? this.currentPath,
       parentPath: parentPath ?? this.parentPath,
       items: items ?? this.items,
+      isWritable: isWritable ?? this.isWritable,
     );
   }
   

@@ -11,8 +11,6 @@ mod handlers;
 mod config;
 mod network;
 
-use handlers::AppState;
-
 /// 创建 mTLS 配置（可多次调用，用于绑定多个地址）
 fn create_tls_config() -> rustls::ServerConfig {
     let mut root_store = RootCertStore::empty();
@@ -46,6 +44,14 @@ async fn main() -> std::io::Result<()> {
     let server_config = config::ServerConfig::load();
     log::info!("Loaded config with {} workers", server_config.workers.unwrap_or(1));
 
+    // Load the directory tree at startup.  IO/parse errors become a clean
+    // std::io::Error so main() exits with a readable message.  Config
+    // validation errors (bad permissions, duplicate names, etc.) still panic.
+    let root_dir = directory::RootDirectory::load("directories.json")
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    log::info!("Directory tree loaded successfully.");
+    let root_dir = web::Data::new(root_dir);
+
     // 打印服务器网络信息
     let net_info = network::get_network_info(8443);
     log::info!("Hostname: {}", net_info.hostname);
@@ -55,8 +61,6 @@ async fn main() -> std::io::Result<()> {
     for addr in &net_info.ipv6_addresses {
         log::info!("Global IPv6: {}", addr);
     }
-
-    let app_state = web::Data::new(AppState {});
 
     let workers = server_config.workers.unwrap();
 
@@ -72,7 +76,7 @@ async fn main() -> std::io::Result<()> {
 
     let server = HttpServer::new(move || {
         App::new()
-            .app_data(app_state.clone())
+            .app_data(root_dir.clone())
             .wrap(Logger::default())
             .wrap(
                 Cors::default()
@@ -83,6 +87,7 @@ async fn main() -> std::io::Result<()> {
             .route("/health", web::get().to(handlers::health_check))
             .route("/api/browse", web::get().to(handlers::browse_files))
             .route("/api/download", web::get().to(handlers::download_file))
+            .route("/api/upload", web::post().to(handlers::upload_file))
             .route("/api/thumbnail", web::get().to(handlers::get_thumbnail))
             .route("/api/preview", web::get().to(handlers::get_preview))
             .route("/api/network-info", web::get().to(handlers::network_info))

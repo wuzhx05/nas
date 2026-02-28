@@ -2,6 +2,35 @@
 
 所有重要变更都会在此文件记录。
 
+## [2026-02-27] - 权限系统重构与上传功能
+
+### 新增
+- **文件上传**：
+    - 后端：`POST /api/upload` 端点，支持 multipart 多文件上传，不覆盖已有文件。
+    - 前端：上传按钮、文件选择器、上传进度列表、传输管理屏幕。
+    - 前端上传按钮根据 `is_writable` 字段自动启用/禁用。
+- **浏览响应 `is_writable` 字段**：`GET /api/browse` 响应新增 `is_writable: bool`，指示当前用户对该目录的写权限。
+- **配置校验增强**：
+    - 根节点 `deny_unknown_fields`，拒绝未知 JSON 字段。
+    - 同一父目录下重复目录名检测（启动时 panic）。
+    - Readers/writers 均为空时输出警告。
+    - `<INHERIT>` 继承的父列表为空时输出警告。
+- **Readers/Writers 自动提升**：用户同时出现在 readers 和 writers 时，自动从 readers 移除（writers 已隐含读权限），输出警告日志。
+
+### 变更
+- **Virtual 目录不再拥有 `writers` 字段**：Virtual 目录始终不可写入，JSON 配置中无需也不应指定 `writers`。
+- **移除全局状态 (`Lazy<RootDirectory>`)**：改为 `RootDirectory::load()` 返回 `Result`，通过 `web::Data<RootDirectory>` 依赖注入到所有 handler，移除 `AppState` 空结构体和 `once_cell` 依赖。
+- **写权限不再要求父目录也有写权限**：可以在任意子树层级授予写权限。
+- **代码精简**：
+    - 后端：提取 `extract_user_cn`、`resolve_readable_file`、`read_exif_orientation` 辅助函数；缩略图/预览合并为 `generate_cached_image`。
+    - 消除所有 Rust 编译警告和 Flutter 分析警告。
+
+### 修复
+- **Virtual 目录误报 "Implicit writer inheritance" 警告**：Virtual 目录无需 writers，不再为其缺失 writers 字段发出警告。
+- **`<INHERIT>` 展开后 readers/writers 交叉导致 panic**：改为自动提升，不再 panic。
+- **`Lazy` 实例中毒 (poisoned)**：`deny_unknown_fields` 与 `#[serde(flatten)]` 不兼容导致首次解析失败后 Lazy 永久中毒。根因已修复（移除 Lazy，改为启动时加载）。
+- **`directories.json` 根目录缺少 `readers`/`writers` 字段导致 panic**：已为根节点添加权限字段。
+
 ## [2026-02-09] - 当前阶段
 
 ### 新增

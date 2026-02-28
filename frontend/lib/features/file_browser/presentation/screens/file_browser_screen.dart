@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/services/connection_manager.dart';
@@ -7,12 +6,13 @@ import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../providers/file_browser_provider.dart';
 import '../providers/download_provider.dart';
+import '../providers/upload_provider.dart';
 import '../widgets/breadcrumb_navigation.dart';
 import '../widgets/connection_status_indicator.dart';
 import '../widgets/error_display_widget.dart';
 import '../widgets/file_item_widget.dart';
 import '../widgets/file_grid_item_widget.dart';
-import 'download_list_screen.dart';
+import 'transfer_list_screen.dart';
 import 'photo_viewer_screen.dart';
 import '../../domain/entities/file_item_entity.dart';
 
@@ -152,6 +152,25 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                 ConnectionStatusIndicator(
                   isConnected: provider.isServerConnected,
                 ),
+
+                IconButton(
+                  icon: Icon(
+                    Icons.file_upload,
+                    color: provider.isServerConnected &&
+                            !provider.isLoading &&
+                            provider.isCurrentDirWritable
+                        ? null  // default theme colour
+                        : Theme.of(context).disabledColor,
+                  ),
+                  tooltip: provider.isCurrentDirWritable
+                      ? Strings.upload
+                      : '当前目录不可写（无上传权限）',
+                  onPressed: provider.isServerConnected &&
+                          !provider.isLoading &&
+                          provider.isCurrentDirWritable
+                      ? () => _startUpload(provider)
+                      : null,
+                ),
                 
                 // 视图切换按钮
                 IconButton(
@@ -171,9 +190,9 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                       case 'up':
                         if (provider.canGoUp && !provider.isLoading) provider.navigateUp();
                         break;
-                      case 'downloads':
+                      case 'transfers':
                          Navigator.of(context).push(
-                           MaterialPageRoute(builder: (_) => const DownloadListScreen())
+                           MaterialPageRoute(builder: (_) => const TransferListScreen())
                         );
                         break;
                       case 'settings':
@@ -207,12 +226,12 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                       ),
                       const PopupMenuDivider(),
                       PopupMenuItem<String>(
-                        value: 'downloads',
+                        value: 'transfers',
                         child: Row(
                           children: [
-                            const Icon(Icons.download),
+                            const Icon(Icons.sync_alt),
                             const SizedBox(width: 8),
-                            Text(Strings.download),
+                            Text(Strings.transfers),
                           ],
                         ),
                       ),
@@ -538,7 +557,7 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
             label: '查看',
             onPressed: () {
                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const DownloadListScreen())
+                  MaterialPageRoute(builder: (_) => const TransferListScreen())
                );
             },
           ),
@@ -584,7 +603,7 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
                     label: '查看',
                     onPressed: () {
                         Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const DownloadListScreen())
+                            MaterialPageRoute(builder: (_) => const TransferListScreen())
                         );
                     },
                 ),
@@ -603,5 +622,30 @@ class _FileBrowserScreenState extends State<FileBrowserScreen> {
               print("Error starting batch download for ${item.name}: $e");
           }
       }
+  }
+
+  Future<void> _startUpload(FileBrowserProvider provider) async {
+    final uploadProvider = context.read<UploadProvider>();
+    final targetPath = provider.currentPath.isEmpty ? '/' : provider.currentPath;
+    final initialCount = uploadProvider.tasks.length;
+
+    await uploadProvider.pickAndQueueUploads(targetPath);
+
+    final addedCount = uploadProvider.tasks.length - initialCount;
+    if (addedCount <= 0 || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('开始上传 $addedCount 个任务'),
+        action: SnackBarAction(
+          label: '查看',
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const TransferListScreen()),
+            );
+          },
+        ),
+      ),
+    );
   }
 }

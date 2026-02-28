@@ -84,6 +84,8 @@ class Strings {
   static const String downloadSuccess = '下载成功';
   static const String downloadFailed = '下载失败';
   static const String selectDownloadPath = '选择下载路径';
+  static const String upload = '上传';
+  static const String transfers = '传输';
   static const String testingConnection = '正在测试连接...';
   static const String connectionTestResult = '连接测试结果';
   static const String connectionSuccessful = '连接成功!';
