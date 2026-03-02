@@ -9,6 +9,16 @@ File Browser NAS 是一个轻量级的网络附加存储（NAS）文件浏览系
 
 **支持平台**：Web、Windows 桌面、Android
 
+## 文档索引 (Documentation)
+
+详细的开发与使用文档请参阅 [docs/](docs/README.md)：
+
+- [系统架构 (Architecture)](docs/ARCHITECTURE.md)
+- [配置指南 (Configuration)](docs/CONFIGURATION.md)
+- [部署指南 (Deployment)](docs/DEPLOYMENT.md)
+- [API 参考 (API)](docs/API.md)
+- [CLI 工具 (Tools)](docs/TOOLS.md)
+
 ## 主要特性
 
 - 📁 **虚拟目录结构**：通过配置文件映射多个物理路径到统一的虚拟目录树
