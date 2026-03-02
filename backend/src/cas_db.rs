@@ -16,6 +16,7 @@ use rusqlite::{params, Connection, Result};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 use chrono::Utc;
+use log;
 
 pub struct CasDb {
     pub conn: Connection,
@@ -25,8 +26,16 @@ pub struct CasDb {
 impl CasDb {
     pub fn new<P1: AsRef<Path>, P2: AsRef<Path>>(db_path: P1, blob_pool: P2) -> Result<Self> {
         let pool_path = blob_pool.as_ref().to_path_buf();
+        // If the blob pool path doesn't exist (e.g. drive not mounted), do NOT attempt
+        // to create it. Treat the CAS backend as unavailable and return an error so
+        // callers can decide to skip mounting/reading this Cas directory. This
+        // avoids creating directories on disconnected drives.
         if !pool_path.exists() {
-            std::fs::create_dir_all(&pool_path).unwrap();
+            log::warn!(
+                "Blob pool path does not exist; treating CAS as unavailable: {:?}",
+                pool_path
+            );
+            return Err(rusqlite::Error::InvalidPath(pool_path));
         }
 
         let conn = Connection::open(db_path)?;
