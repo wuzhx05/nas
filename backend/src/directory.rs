@@ -38,6 +38,7 @@ pub(crate) struct JsonChild {
 pub(crate) enum DirectoryKind {
     Real { real_path: String },
     Virtual { children: Vec<JsonChild> },
+    Cas { db_path: String, blob_pool: String, volume_id: String },
 }
 
 #[derive(Clone)]
@@ -61,10 +62,23 @@ pub struct RootDirectory {
 }
 
 #[derive(Clone)]
+pub struct CasDirectory {
+    pub(crate) logic_path: String,
+    pub(crate) db_path: String,
+    pub(crate) blob_pool: PathBuf,
+    pub(crate) volume_id: String,
+    pub(crate) readers: Vec<String>,
+    pub(crate) writers: Vec<String>,
+    // internal cache pointer to the node ID if navigated
+    pub(crate) current_node_id: Option<String>,
+}
+
+#[derive(Clone)]
 pub enum Directory {
     Real(RealDirectory),
     Virtual(VirtualDirectory),
     Root(RootDirectory),
+    Cas(CasDirectory),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -110,11 +124,26 @@ impl VirtualDirectory {
     }
 }
 
+impl CasDirectory {
+    pub(crate) fn new(logic_path: String, db_path: String, blob_pool: PathBuf, volume_id: String, readers: Vec<String>, writers: Vec<String>, current_node_id: Option<String>) -> Self {
+        CasDirectory { logic_path, db_path, blob_pool, volume_id, readers, writers, current_node_id }
+    }
+    
+    pub fn can_read(&self, user: &str) -> bool {
+        self.readers.iter().any(|r| r == user) || self.writers.iter().any(|w| w == user)
+    }
+
+    pub fn can_write(&self, user: &str) -> bool {
+        self.writers.iter().any(|w| w == user)
+    }
+}
+
 impl Directory {
     pub(crate) fn can_read(&self, user: &str) -> bool {
         match self {
             Directory::Real(r) => r.can_read(user),
             Directory::Virtual(v) => v.can_read(user),
+            Directory::Cas(c) => c.can_read(user),
             Directory::Root(_) => true,
         }
     }
@@ -122,8 +151,9 @@ impl Directory {
     pub(crate) fn can_write(&self, user: &str) -> bool {
         match self {
             Directory::Real(r) => r.can_write(user),
-            // Virtual directories and Root have no real filesystem path — never writable
-            Directory::Virtual(_) | Directory::Root(_) => false,
+            // Virtual, Root, and Cas directories are never writable for now
+            // (Cas is read-only per your request like virtual directories)
+            Directory::Virtual(_) | Directory::Root(_) | Directory::Cas(_) => false,
         }
     }
 
@@ -131,6 +161,7 @@ impl Directory {
         match self {
             Directory::Real(r) => &r.logic_path,
             Directory::Virtual(v) => &v.logic_path,
+            Directory::Cas(c) => &c.logic_path,
             Directory::Root(_) => "/",
         }
     }
@@ -144,6 +175,12 @@ impl Directory {
                 .last()
                 .unwrap_or(""),
             Directory::Virtual(v) => v
+                .logic_path
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .last()
+                .unwrap_or(""),
+            Directory::Cas(c) => c
                 .logic_path
                 .split('/')
                 .filter(|s| !s.is_empty())
@@ -215,6 +252,62 @@ impl Directory {
                     Vec::new(), // 虚拟目录中没有文件
                 )
             }
+            Directory::Cas(c) => {
+                let mut sub_directories = Vec::new();
+                let mut files = Vec::new();
+                
+                if let Ok(db) = crate::cas_db::CasDb::new(&c.db_path, &c.blob_pool) {
+                    let parent_id_clause = match &c.current_node_id {
+                        Some(id) => format!("= '{}'", id),
+                        None => "IS NULL".to_string(),
+                    };
+                    
+                    if let Ok(mut stmt) = db.conn.prepare(&format!("SELECT id, name, is_dir, mtime, blob_hash FROM nodes WHERE volume_id = ?1 AND parent_id {}", parent_id_clause)) {
+                        if let Ok(mut rows) = stmt.query(rusqlite::params![c.volume_id]) {
+                            while let Ok(Some(row)) = rows.next() {
+                                let id: String = row.get(0).unwrap();
+                                let name: String = row.get(1).unwrap();
+                                let is_dir: bool = row.get(2).unwrap();
+                                let mtime: String = row.get(3).unwrap();
+                                
+                                if is_dir {
+                                    sub_directories.push(Directory::Cas(CasDirectory::new(
+                                        format!("{}{}/", c.logic_path, name),
+                                        c.db_path.clone(),
+                                        c.blob_pool.clone(),
+                                        c.volume_id.clone(),
+                                        c.readers.clone(),
+                                        c.writers.clone(),
+                                        Some(id),
+                                    )));
+                                } else {
+                                    let mut size = None;
+                                    let block_hash_opt: Option<String> = row.get(4).unwrap_or(None);
+                                    if let Some(bh) = block_hash_opt {
+                                        if let Ok(mut size_stmt) = db.conn.prepare("SELECT size FROM blobs WHERE hash = ?1") {
+                                            if let Ok(sz) = size_stmt.query_row(rusqlite::params![bh], |row| row.get(0)) {
+                                                size = Some(sz);
+                                            }
+                                        }
+                                    }
+                                    
+                                    let file_path = format!("{}{}", c.logic_path, name);
+                                    let mime = mime_guess::from_path(&name).first_or_octet_stream().to_string();
+                                    files.push(FileItem {
+                                        name,
+                                        path: file_path,
+                                        is_directory: false,
+                                        size,
+                                        modified_time: Some(mtime),
+                                        mime_type: Some(mime),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                (sub_directories, files)
+            }
             Directory::Root(r) => {
                 (
                     r.children.iter().map(|(_, child)| child.clone()).collect(),
@@ -252,6 +345,68 @@ impl Directory {
                         new_path,
                         r.readers.clone(),
                         r.writers.clone(),
+                    )))
+                } else {
+                    None
+                }
+            }
+            Directory::Cas(c) => {
+                if let Ok(db) = crate::cas_db::CasDb::new(&c.db_path, &c.blob_pool) {
+                    // Walk the path one component at a time using parent→child lookups.
+                    // This avoids reconstructing absolute paths and handles every depth correctly.
+                    let mut current_id: Option<String> = c.current_node_id.clone();
+
+                    for &component in parts {
+                        let parent_id_clause = match &current_id {
+                            Some(id) => format!("= '{}'", id),
+                            None => "IS NULL".to_string(),
+                        };
+                        let sql = format!(
+                            "SELECT id FROM nodes WHERE volume_id = ?1 AND parent_id {} AND name = ?2 LIMIT 1",
+                            parent_id_clause
+                        );
+                        let found = db.conn.prepare(&sql).ok().and_then(|mut stmt| {
+                            stmt.query_row(
+                                rusqlite::params![c.volume_id, component],
+                                |row| row.get::<_, String>(0),
+                            )
+                            .ok()
+                        });
+
+                        match found {
+                            Some(id) => current_id = Some(id),
+                            None => return None,
+                        }
+                    }
+
+                    // Determine whether the final node is a file or directory
+                    let resolved_id = current_id?;
+                    let is_dir: bool = db
+                        .conn
+                        .prepare("SELECT is_dir FROM nodes WHERE id = ?1")
+                        .ok()
+                        .and_then(|mut stmt| {
+                            stmt.query_row(rusqlite::params![resolved_id], |row| {
+                                row.get::<_, bool>(0)
+                            })
+                            .ok()
+                        })
+                        .unwrap_or(false);
+
+                    let logic_path = if is_dir {
+                        format!("{}{}/", c.logic_path, parts.join("/"))
+                    } else {
+                        format!("{}{}", c.logic_path, parts.join("/"))
+                    };
+
+                    Some(Directory::Cas(CasDirectory::new(
+                        logic_path,
+                        c.db_path.clone(),
+                        c.blob_pool.clone(),
+                        c.volume_id.clone(),
+                        c.readers.clone(),
+                        c.writers.clone(),
+                        Some(resolved_id),
                     )))
                 } else {
                     None
@@ -433,6 +588,17 @@ const INHERIT_MARKER: &str = "<INHERIT>";
                         full_logic_path, 
                         sub_children,
                         readers.clone(),
+                    ))
+                }
+                DirectoryKind::Cas { db_path, blob_pool, volume_id } => {
+                    Directory::Cas(CasDirectory::new(
+                        format!("{}{}/", current_logic_path, child.name.clone()),
+                        db_path.clone(),
+                        PathBuf::from(blob_pool),
+                        volume_id.clone(),
+                        readers.clone(),
+                        writers.clone(),
+                        None,
                     ))
                 }
             };

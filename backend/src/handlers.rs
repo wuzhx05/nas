@@ -69,6 +69,35 @@ fn resolve_readable_file(path: &str, user_cn: &str, dir: &RootDirectory) -> Resu
             }
             Ok(real_dir.real_path.clone())
         }
+        Some(Directory::Cas(cas_dir)) => {
+            if !cas_dir.can_read(user_cn) {
+                return Err(actix_web::error::ErrorForbidden("Access Denied"));
+            }
+            if let Some(node_id) = &cas_dir.current_node_id {
+                let db = crate::cas_db::CasDb::new(&cas_dir.db_path, &cas_dir.blob_pool).map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+                
+                let row_result = {
+                    if let Ok(mut stmt) = db.conn.prepare("SELECT blob_hash, is_dir FROM nodes WHERE id = ?1") {
+                        stmt.query_row(rusqlite::params![node_id], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?)))
+                    } else {
+                        Err(rusqlite::Error::QueryReturnedNoRows)
+                    }
+                };
+
+                if let Ok(row) = row_result {
+                        if row.1 { return Err(actix_web::error::ErrorBadRequest("Path is not a file")); }
+                        if let Some(hash) = row.0 {
+                            let blob_path = cas_dir.blob_pool.join(&hash);
+                            if blob_path.exists() {
+                                return Ok(blob_path);
+                            } else {
+                                return Err(actix_web::error::ErrorNotFound("Blob data missing in pool"));
+                            }
+                        }
+                    }
+            }
+            Err(actix_web::error::ErrorNotFound("File not found in CAS"))
+        }
         Some(_) => Err(actix_web::error::ErrorNotFound("File not found or is virtual")),
         None => Err(actix_web::error::ErrorNotFound("File not found")),
     }
@@ -148,6 +177,52 @@ pub async fn download_file(
 
             Ok(named_file)
         }
+        Some(Directory::Cas(cas_dir)) => {
+            if !cas_dir.can_read(&user_cn) {
+                 return Err(actix_web::error::ErrorForbidden("Access Denied"));
+            }
+
+            if let Some(node_id) = &cas_dir.current_node_id {
+                let db = crate::cas_db::CasDb::new(&cas_dir.db_path, &cas_dir.blob_pool).map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+                // Need to extract the values to avoid lifetime issues with `mut stmt` on `db.conn`
+                let row_result = {
+                    if let Ok(mut stmt) = db.conn.prepare("SELECT name, blob_hash, is_dir FROM nodes WHERE id = ?1") {
+                        stmt.query_row(rusqlite::params![node_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, bool>(2)?)))
+                    } else {
+                        Err(rusqlite::Error::QueryReturnedNoRows)
+                    }
+                };
+
+                if let Ok((file_name, blob_hash, is_dir)) = row_result {
+                        if is_dir { return Err(actix_web::error::ErrorBadRequest("Path is not a file")); }
+                        if let Some(hash) = blob_hash {
+                            let blob_path = cas_dir.blob_pool.join(&hash);
+                            if !blob_path.exists() {
+                                return Err(actix_web::error::ErrorNotFound("Blob data missing in pool"));
+                            }
+                            
+                            let mut named_file = NamedFile::open(&blob_path).map_err(|e| {
+                                log::error!("Error opening blob {}: {}", blob_path.display(), e);
+                                actix_web::error::ErrorInternalServerError("Failed to open file")
+                            })?;
+                            
+                            // 强制正确设置 mime type，因为 blob 此前没有后缀名
+                            let mime_type = mime_guess::from_path(&file_name).first_or_octet_stream();
+                            named_file = named_file.set_content_type(mime_type);
+
+                            if query.inline != Some(true) {
+                                named_file = named_file.set_content_disposition(header::ContentDisposition {
+                                    disposition: header::DispositionType::Attachment,
+                                    parameters: vec![header::DispositionParam::Filename(file_name)],
+                                });
+                            }
+
+                            return Ok(named_file);
+                        }
+                    }
+            }
+            Err(actix_web::error::ErrorNotFound("File not found in CAS"))
+        }
         Some(_) => {
             Err(actix_web::error::ErrorBadRequest("Path is not a file"))
         }
@@ -177,6 +252,9 @@ pub async fn upload_file(
         query.path.as_str()
     };
 
+    let mut is_cas_upload = false;
+    let mut cas_info = None;
+
     let (target_dir, logic_path) = match dir.navigate(target_path) {
         Some(Directory::Real(real_dir)) => {
             if !real_dir.can_write(&user_cn) {
@@ -186,6 +264,27 @@ pub async fn upload_file(
                 return Err(actix_web::error::ErrorBadRequest("Path is not a directory"));
             }
             (real_dir.real_path.clone(), real_dir.logic_path.clone())
+        }
+        Some(Directory::Cas(cas_dir)) => {
+            if !cas_dir.can_write(&user_cn) {
+                return Err(actix_web::error::ErrorForbidden("Access Denied"));
+            }
+            // Check if read-only volume
+            let db = crate::cas_db::CasDb::new(&cas_dir.db_path, &cas_dir.blob_pool).map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+            let is_readonly: bool = db.conn.query_row(
+                "SELECT is_readonly FROM volumes WHERE id = ?1",
+                rusqlite::params![cas_dir.volume_id],
+                |row| row.get(0)
+            ).unwrap_or(true);
+            
+            if is_readonly {
+                return Err(actix_web::error::ErrorForbidden("CAS Volume is read-only"));
+            }
+            
+            is_cas_upload = true;
+            cas_info = Some((cas_dir.db_path.clone(), cas_dir.blob_pool.clone(), cas_dir.volume_id.clone(), cas_dir.current_node_id.clone()));
+            
+            (std::env::temp_dir(), cas_dir.logic_path.clone())
         }
         Some(_) => return Err(actix_web::error::ErrorBadRequest("Path is not a directory")),
         None => return Err(actix_web::error::ErrorNotFound("Target directory not found")),
@@ -214,31 +313,81 @@ pub async fn upload_file(
             continue;
         };
 
-        let file_path = target_dir.join(&file_name);
-        if file_path.exists() {
-            skipped.push(file_name);
-            continue;
+        if !is_cas_upload {
+            let file_path = target_dir.join(&file_name);
+            if file_path.exists() {
+                skipped.push(file_name);
+                continue;
+            }
+
+            let mut file = tokio::fs::File::create(&file_path)
+                .await
+                .map_err(|e| {
+                    log::error!("Failed to create upload file {}: {}", file_path.display(), e);
+                    actix_web::error::ErrorInternalServerError("Failed to create file")
+                })?;
+
+            while let Some(chunk) = field.next().await {
+                let data = chunk.map_err(|e| {
+                    log::error!("Upload chunk error: {}", e);
+                    actix_web::error::ErrorBadRequest("Invalid upload data")
+                })?;
+                file.write_all(&data).await.map_err(|e| {
+                    log::error!("Failed writing upload file {}: {}", file_path.display(), e);
+                    actix_web::error::ErrorInternalServerError("Failed to write file")
+                })?;
+            }
+            uploaded.push(file_name);
+        } else {
+            // CAS Upload Logic
+            let (db_path, blob_pool, volume_id, parent_id) = cas_info.as_ref().unwrap();
+            let db = crate::cas_db::CasDb::new(db_path, blob_pool).map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+            
+            // Check if file name already exists in this folder
+            let p_id_query = parent_id.as_deref().unwrap_or("");
+            let p_sql = if parent_id.is_some() { format!("= '{}'", p_id_query) } else { "IS NULL".to_string() };
+            let exists: bool = db.conn.query_row(
+                &format!("SELECT 1 FROM nodes WHERE volume_id = ?1 AND parent_id {} AND name = ?2", p_sql),
+                rusqlite::params![volume_id, file_name],
+                |_| Ok(true)
+            ).unwrap_or(false);
+            
+            if exists {
+                skipped.push(file_name);
+                continue;
+            }
+
+            // Stream to temp, hash it
+            use md5::{Md5, Digest};
+            let mut hasher = Md5::new();
+            
+            let temp_path = target_dir.join(format!("upload_{}_{}", uuid::Uuid::new_v4(), file_name));
+            let mut file = tokio::fs::File::create(&temp_path).await.map_err(|e| actix_web::error::ErrorInternalServerError(e))?;
+            
+            let mut size = 0;
+            while let Some(chunk) = field.next().await {
+                let data = chunk.map_err(|_| actix_web::error::ErrorBadRequest("Invalid upload data"))?;
+                size += data.len() as u64;
+                hasher.update(&data);
+                file.write_all(&data).await.map_err(|_| actix_web::error::ErrorInternalServerError("Write err"))?;
+            }
+            file.flush().await.ok();
+            
+            let hash_hex = format!("{:X}", hasher.finalize()); // Upper hex
+            log::info!("CAS upload finished hashing: {}", hash_hex);
+            
+            let final_blob_path = blob_pool.join(&hash_hex);
+            if !final_blob_path.exists() {
+                std::fs::rename(temp_path, final_blob_path).map_err(|_| actix_web::error::ErrorInternalServerError("Move err"))?;
+            } else {
+                std::fs::remove_file(temp_path).ok();
+            }
+            
+            db.add_blob(&hash_hex, size).map_err(|_| actix_web::error::ErrorInternalServerError("DB err"))?;
+            db.insert_node(volume_id, parent_id.as_deref(), &file_name, false, Some(&hash_hex)).map_err(|_| actix_web::error::ErrorInternalServerError("DB err"))?;
+            
+            uploaded.push(file_name);
         }
-
-        let mut file = tokio::fs::File::create(&file_path)
-            .await
-            .map_err(|e| {
-                log::error!("Failed to create upload file {}: {}", file_path.display(), e);
-                actix_web::error::ErrorInternalServerError("Failed to create file")
-            })?;
-
-        while let Some(chunk) = field.next().await {
-            let data = chunk.map_err(|e| {
-                log::error!("Upload chunk error: {}", e);
-                actix_web::error::ErrorBadRequest("Invalid upload data")
-            })?;
-            file.write_all(&data).await.map_err(|e| {
-                log::error!("Failed writing upload file {}: {}", file_path.display(), e);
-                actix_web::error::ErrorInternalServerError("Failed to write file")
-            })?;
-        }
-
-        uploaded.push(file_name);
     }
 
     Ok(HttpResponse::Ok().json(UploadResponse { uploaded, skipped }))

@@ -10,6 +10,8 @@ mod auth;
 mod handlers;
 mod config;
 mod network;
+mod cas_db;
+mod importer;
 
 /// 创建 mTLS 配置（可多次调用，用于绑定多个地址）
 fn create_tls_config() -> rustls::ServerConfig {

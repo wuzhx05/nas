@@ -28,7 +28,16 @@ exif = { package = "kamadak-exif", version = "0.5" }
 local-ip-address = "0.6"
 hostname = "0.4"
 futures-util = "0.3"
+rusqlite = { version = "0.31", features = ["bundled"] }
+blake3 = "1"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2"
+md-5 = "0.10"
 
 # [[bin]]
 # name = "test-orientation"
 # path = "src/bin/test_orientation.rs"
+
+[[bin]]
+name = "cas_importer"
+path = "src/bin/cas_importer.rs"

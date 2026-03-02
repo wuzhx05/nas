@@ -45,6 +45,9 @@ backend/*.pdb
 backend/*.db
 backend/*.sqlite
 backend/*.sqlite3
+backend/*.db-journal
+backend/*.db-wal
+backend/tmp_test_cas/
 
 # =============================================================================
 # FLUTTER FRONTEND
