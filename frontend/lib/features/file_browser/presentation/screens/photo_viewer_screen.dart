@@ -6,11 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
-import 'package:provider/provider.dart';
 
 import '../../../../core/network/mtls_cache_manager.dart';
 import '../../../../core/network/original_cache_manager.dart';
-import '../../../settings/presentation/providers/settings_provider.dart';
+import '../../../../config/app_config.dart';
 import '../../domain/entities/file_item_entity.dart';
 
 class PhotoViewerScreen extends StatefulWidget {
@@ -268,8 +267,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final settingsProvider = context.read<SettingsProvider>();
-    final String serverUrl = settingsProvider.serverUrl;
+    final String serverUrl = AppConfig.instance.baseUrl;
     final currentItem = widget.galleryItems[_currentIndex];
 
     return Scaffold(

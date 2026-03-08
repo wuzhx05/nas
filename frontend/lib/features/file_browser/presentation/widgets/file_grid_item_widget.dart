@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../../../core/network/mtls_cache_manager.dart';
-import '../../../settings/presentation/providers/settings_provider.dart';
+import '../../../../config/app_config.dart';
 import '../../domain/entities/file_item_entity.dart';
 
 class FileGridItemWidget extends StatelessWidget {
@@ -28,8 +27,7 @@ class FileGridItemWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final settingsProvider = context.read<SettingsProvider>();
-    final serverUrl = settingsProvider.serverUrl;
+    final serverUrl = AppConfig.instance.baseUrl;
 
     return InkWell(
       onTap: () {
