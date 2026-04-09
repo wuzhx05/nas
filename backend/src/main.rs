@@ -36,7 +36,17 @@ fn create_tls_config() -> rustls::ServerConfig {
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    // 0. 安装默认Crypto Provider (Ring)
+    // 0. (Anti-Zombie) 强行清理可能从上次崩溃中遗留占用 8443 端口的僵尸进程
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(&["/c", "for /f \"tokens=5\" %a in ('netstat -aon ^| findstr :8443') do taskkill /f /pid %a >nul 2>&1"])
+            .output();
+        // 给系统一点时间回收端口内核句柄
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+
+    // 1. 安装默认Crypto Provider (Ring)
     rustls::crypto::ring::default_provider().install_default().ok();
 
     // 1. 初始化日志
